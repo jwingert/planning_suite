@@ -214,6 +214,18 @@ def test_fixer_prompt_prefers_the_simplest_fix():
         assert item in flat, item
 
 
+def test_fixer_prompt_declines_a_plan_finding_that_needs_new_behavior():
+    text = (SCRIPTS.parent / "prompts" / "fixer.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    for item in ("A finding whose title starts `plan:` is a defect in the task text, and the task text is "
+                 "the user's.",
+                 "Fix it only when the fix follows words already in the task text",
+                 "(a new refusal, check, option, lock, retry, rollback, fallback or way of reading files) "
+                 "is declined before you write any code, with the reason "
+                 "`plan defect: needs <what>; left for the user`."):
+        assert item in flat, item
+
+
 def dirty_findings(s):
     return [f for f in json.loads(s["out"].read_text())["findings"] if f["title"] == DIRTY_TITLE]
 

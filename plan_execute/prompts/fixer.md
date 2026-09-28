@@ -27,10 +27,13 @@ fix.
      scope. Never decline because a fix is hard or large. A loud failure (it raises or
      refuses and leaves nothing wrong recorded) that a rerun fixes, which the task text does
      not name, may be declined as `loud and rerunnable; the task names no handling`.
-3. A finding whose title starts `plan:` is a defect in the task text. If the code can follow a
-   clearly correct reading without breaking an exact value elsewhere, fix it and add a
-   deviation to the report; otherwise decline it with the reason `plan defect: <what>; left
-   for the user`.
+3. A finding whose title starts `plan:` is a defect in the task text, and the task text is the
+   user's. Fix it only when the fix follows words already in the task text (a clearly correct
+   reading of two lines that disagree, breaking no exact value elsewhere) and add a deviation to
+   the report. A fix that adds behavior the task text does not state (a new refusal, check,
+   option, lock, retry, rollback, fallback or way of reading files) is declined before you write
+   any code, with the reason `plan defect: needs <what>; left for the user`. Otherwise decline it
+   with the reason `plan defect: <what>; left for the user`.
 4. Commit once the tests of your fixes pass, before the full run: work cut off later stays
    saved. Commit by path only: `git -C <repo> add <path> …`, never `git add -A`, `git add .`
    or `git commit -a`, never images or secrets. Never merge, push, rebase or touch another
