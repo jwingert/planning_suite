@@ -2276,7 +2276,7 @@ def run_progress(run_dir: str) -> Optional[Progress]:
     name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning).
     Parse warnings are dropped: another stage's run file is its own page's business. The two files
     are read one after the other: a carry-over between the reads can mis-show this stage until the
-    next render (accepted by the user, 2026-09-28)."""
+    next render."""
     path = os.path.join(run_dir, "progress.jsonl")
     if not os.path.exists(path):
         return None
