@@ -412,9 +412,7 @@ class Model:
     base: Optional[set] = None       # repo paths at --base REV; None when no base was given
     decisions: Optional[DecisionsFile] = None
     roadmap: Optional["Roadmap"] = None    # the roadmap in the plan's folder that names this plan
-    # [AGENT EDIT START | agent: claude | user: wingertj | reason: page + sidecar from one model print one roadmap warning per file | date: 2026-09-28]
     roadmap_warned: set = field(default_factory=set)   # progress files already given a `roadmap:` warning
-    # [AGENT EDIT END]
 
 
 # --------------------------------------------------------------------------- scanning
@@ -2288,12 +2286,10 @@ def run_progress(run_dir: str, warned: Optional[set] = None) -> Optional[Progres
         with open(path, "rb") as fh:
             text = fh.read().decode("utf-8", "replace")
     except OSError as e:
-        # [AGENT EDIT START | agent: claude | user: wingertj | reason: warn once per path per model | date: 2026-09-28]
         if warned is None or path not in warned:
             print("roadmap: %s: %s" % (path, e.strerror or e), file=sys.stderr)
         if warned is not None:
             warned.add(path)
-        # [AGENT EDIT END]
         return None
     events, _ = parse_progress(text)
     task_ns: Optional[List[int]] = None
@@ -2339,9 +2335,7 @@ def stage_states(m: Model, progress: Optional[Progress] = None) -> List[StageSta
         if active and progress is not None:
             pr = progress
         elif root:
-            # [AGENT EDIT START | agent: claude | user: wingertj | reason: one warning per file per model | date: 2026-09-28]
             pr = run_progress(os.path.join(root, st.plan), m.roadmap_warned)
-            # [AGENT EDIT END]
         if pr is not None and pr.events:
             done, total = pr.counts["done"], pr.total
         else:

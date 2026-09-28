@@ -339,9 +339,7 @@ def test_strip_chip_states(tmp_path):
     assert s3.count('<span class="rm-seg') == 4
     assert re.search(r'<span class="rm-k">([^<]*)</span>', s3).group(1) == "1/4"
     for _, _, inner in ch[:2]:
-        # [AGENT EDIT START | agent: claude | user: wingertj | reason: check icon asserted by its own path, not via rp.icon | date: 2026-09-28]
         assert re.search(r'<svg class="ic"[^>]*><path d="M20 6 9 17l-5-5"/></svg>', inner)
-        # [AGENT EDIT END]
         assert "rm-w" not in inner
     assert not re.search(r'<path d="M20 6 9 17l-5-5"/>', "".join(inner for _, _, inner in ch[2:]))
 
@@ -404,7 +402,6 @@ def test_cli_progress_updates_active_chip(tmp_path):
     assert strip_chips(b.read_text(encoding="utf-8"))[2][1] == "running"
 
 
-# [AGENT EDIT START | agent: claude | user: wingertj | reason: one roadmap warning when page and sidecar are both written | date: 2026-09-28]
 def test_page_and_sidecar_warn_once(tmp_path, capsys):
     plan = git_staged(tmp_path)
     (runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl").mkdir(parents=True)
@@ -424,12 +421,10 @@ def test_cli_out_and_json_warn_once(tmp_path):
                         "--json", str(tmp_path / "a.json")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len([l for l in r.stderr.splitlines() if l.startswith("roadmap:")]) == 1
-# [AGENT EDIT END]
 
 
 # --------------------------------------------------------------------------- format doc
 
-# [AGENT EDIT START | agent: claude | user: wingertj | reason: the format doc's roadmap example must lint clean | date: 2026-09-28]
 def test_plan_format_roadmap_example_parses(tmp_path):
     doc = (ROOT / "references" / "plan_format.md").read_text(encoding="utf-8")
     assert "\n## 12. Roadmap file\n" in doc
@@ -447,4 +442,3 @@ def test_plan_format_roadmap_example_parses(tmp_path):
     assert rm is not None and len(rm.stages) >= 4
     assert {s.written for s in rm.stages if s.plan is None} == {"done", "next", "later", "deferred"}
     assert any(s.info for s in rm.stages if s.plan is not None)
-# [AGENT EDIT END]
