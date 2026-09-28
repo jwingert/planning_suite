@@ -2703,6 +2703,33 @@ def progress_task(pr: Progress, n: int) -> str:
     return '<span class="pg-row" data-pg>%s</span>' % "".join(parts)
 
 
+def roadmap_strip(pg: Page, m: Model, progress: Optional[Progress] = None) -> str:
+    """The project's stages as one chip row (each part marked ``data-rm``); "" without a roadmap."""
+    states = stage_states(m, progress)
+    if not states:
+        return ""
+    lis = []
+    for s in states:
+        st = s.stage
+        on = " on" if s.active else ""
+        cur = ' aria-current="step"' if s.active else ""
+        check = icon("check") if s.state == "done" else ""
+        bar = ""
+        if s.active and s.progress is not None and s.progress.events:
+            segs = "".join('<span class="rm-seg %s"></span>' % s.progress.tasks.get(t.n, {}).get("state", "none")
+                           for t in m.plan.tasks)
+            bar = '<span class="rm-bar" aria-hidden="true">%s</span>' % segs
+        count = ('<span class="rm-k">%d/%d</span>' % (s.done, s.total)
+                 if s.state in ("running", "stopped") and s.done is not None else "")
+        word = '<span class="rm-w">· %s</span>' % s.state if s.state != "done" else ""
+        info = pg.pop("rm-" + st.id, inline(st.info), st.label, "data-rm") if st.info else ""
+        lis.append('<li class="rm-c %s%s" data-state="%s"%s>%s<span data-m="label">%s</span>%s%s%s%s</li>'
+                   % (s.state, on, s.state, cur, check, inline(st.label), bar, count, word, info))
+    project = esc(m.roadmap.project)
+    return ('<nav class="rm" data-m="roadmap" data-rm aria-label="%s roadmap"><span class="rm-l">%s · roadmap</span>'
+            '<ol class="rm-s">%s</ol></nav>' % (project, project, "".join(lis)))
+
+
 def render_html(m: Model, progress: Optional[Progress] = None) -> str:
     """The page. With ``progress`` the overlay parts (each marked ``data-pg``) are inserted; nothing
     else changes."""
@@ -2713,9 +2740,14 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
     P.append("<title>%s</title>\n" % esc(m.title))
     P.append('<link rel="stylesheet" href="%s">\n' % esc(FONT_HREF))
     P.append("<style>%s</style>\n" % CSS)
+    strip = roadmap_strip(pg, m, pr)        # built before the header, so its popovers come first
+    if strip:
+        P.append("<style data-rm>%s</style>\n" % ROADMAP_CSS)
     if pr is not None:
         P.append("<style data-pg>%s</style>\n" % PROGRESS_CSS)
     P.append('<div class="pv" id="pv-top">\n')
+    if strip:
+        P.append(strip + "\n")
 
     # ---- header: eyebrow, headline, tiles (the plan's one path identity is in the footer)
     spec = plain(plan.fields.get("spec", ""))
@@ -3032,7 +3064,8 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
              % (esc(plan.display_path), (" · spec <code>%s</code>" % esc(spec_path)) if spec_path else "",
                 esc(plan.sha8)))
     P.append('<div class="pops">%s</div>\n' % "".join(
-        '<div class="pop" id="%s" popover>%s</div>' % (pid, body) for pid, body, _ in pg.pops))
+        '<div class="pop" id="%s" popover%s>%s</div>' % (pid, (" " + extra) if extra else "", body)
+        for pid, body, extra in pg.pops))
     P.append("</div>\n")
     P.append('<script src="%s"></script>\n' % MERMAID_SRC)
     P.append("<script>%s</script>\n" % JS.replace("__ELK_SRC__", ELK_SRC))
@@ -3098,6 +3131,13 @@ def sidecar(m: Model, progress: Optional[Progress] = None) -> dict:
         data["run"] = {"started": pr.started, "done": ns("done"), "failed": ns("failed"), "current": pr.current,
                        "blocked": ns("blocked"), "skipped": ns("skipped"), "total": pr.total, "state": pr.state,
                        "base": pr.base, "updated": pr.updated}
+    states = stage_states(m, progress)
+    if states:
+        data["roadmap"] = {"project": m.roadmap.project, "path": os.path.basename(m.roadmap.path),
+                           "stages": [{"id": s.stage.id, "label": s.stage.label, "state": s.state,
+                                       "date": s.stage.date, "plan": s.stage.plan, "done": s.done,
+                                       "total": s.total, "active": s.active, "info": s.stage.info}
+                                      for s in states]}
     return data
 
 
@@ -3337,6 +3377,25 @@ background:var(--surface);color:var(--ink)}
 .pg-st.failed,.pg-st.blocked{color:var(--danger);border-color:var(--danger)}
 .pg-v{color:var(--ink)}
 .pg-f{font-family:var(--mono)}
+"""
+
+# The roadmap strip's rules: only the page's colour tokens, the small size, no motion.
+ROADMAP_CSS = r"""
+.rm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 14px;font-size:12.5px;line-height:1.35}
+.rm-l{color:var(--muted);font-weight:600}
+.rm-s{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.rm-c{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--rule);border-radius:999px;
+color:var(--muted);background:var(--surface)}
+.rm-c.on{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.rm-c.stopped{border-color:var(--danger);color:var(--danger)}
+.rm-c .ic{width:14px;height:14px;color:var(--accent)}
+.rm-bar{display:inline-flex;gap:2px;height:6px;width:48px}
+.rm-seg{flex:1 1 0;min-width:0;border-radius:2px;background:var(--rule)}
+.rm-seg.running,.rm-seg.review{background:var(--muted)}
+.rm-seg.fixing{background:var(--warn)}
+.rm-seg.done{background:var(--accent)}
+.rm-seg.failed,.rm-seg.blocked{background:var(--danger)}
+.rm-k{font-variant-numeric:tabular-nums}
 """
 
 JS = r"""

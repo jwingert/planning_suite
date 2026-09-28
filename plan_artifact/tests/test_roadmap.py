@@ -4,6 +4,7 @@ Run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest <this dir> -q -p no:cacheprovid
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -282,3 +283,119 @@ def test_unreadable_progress_warns_and_plans(tmp_path, capsys):
         with open(str(bad), "rb") as fh:
             fh.read()
     assert lines[0] == "roadmap: %s: %s" % (bad, e.value.strerror)
+
+
+# --------------------------------------------------------------------------- strip and sidecar
+
+RE_CHIP = re.compile(r'<li class="rm-c ([^"]*)" data-state="([^"]*)"[^>]*>(.*?)</li>', re.S)
+RE_RM_PARTS = (re.compile(r'<style data-rm>.*?</style>\n', re.S),
+               re.compile(r'<nav class="rm"[^>]*\bdata-rm\b[^>]*>.*?</nav>\n', re.S),
+               re.compile(r'<div class="pop" id="[^"]*" popover data-rm>.*?</div>', re.S))
+TOKENS = {"ground", "surface", "sunken", "ink", "muted", "rule", "accent", "accent-soft", "warn", "warn-soft",
+          "danger", "danger-soft"}
+
+
+def strip_chips(html: str):
+    """(class list, data-state, inner html) of each roadmap chip, in page order."""
+    return [(cls.split(), st, inner) for cls, st, inner in RE_CHIP.findall(html)]
+
+
+def chip_states_folder(tmp_path: Path) -> Path:
+    plan = git_staged(tmp_path)
+    write_run(runs_of(tmp_path), "2026-01-01-stage-one", ALL_DONE)
+    write_run(runs_of(tmp_path), "2026-01-02-stage-two",
+              [ev(None, "run_started"), ev(1, "done"), ev(2, "running")])
+    return plan
+
+
+def test_no_roadmap_page_unchanged(tmp_path):
+    plan = staged(tmp_path)
+    m = rp.load(str(plan))
+    with_rm, side_rm = rp.render_html(m), rp.sidecar(m)
+    (plan.parent / "demo.roadmap.md").unlink()
+    m0 = rp.load(str(plan))
+    page0, side0 = rp.render_html(m0), rp.sidecar(m0)
+    assert "data-rm" not in page0 and 'data-m="roadmap"' not in page0
+    assert "roadmap" not in side0
+    assert 'data-m="roadmap"' in with_rm and "roadmap" in side_rm
+    bare = with_rm
+    for rx in RE_RM_PARTS:
+        bare = rx.sub("", bare)
+    assert "data-rm" not in bare
+    assert (bare == page0) is True
+    del side_rm["roadmap"]
+    assert (side_rm == side0) is True
+
+
+def test_strip_chip_states(tmp_path):
+    html = rp.render_html(rp.load(str(chip_states_folder(tmp_path))))
+    ch = strip_chips(html)
+    assert [st for _, st, _ in ch] == ["done", "done", "running", "next", "later", "deferred"]
+    assert html.count('aria-current="step"') == 1
+    on = [k for k, (cls, _, _) in enumerate(ch) if "on" in cls]
+    assert on == [2]
+    assert 'aria-current="step"' in re.search(r'<li class="rm-c running on"[^>]*>', html).group(0)
+    s3 = ch[2][2]
+    assert s3.count('<span class="rm-seg') == 4
+    assert re.search(r'<span class="rm-k">([^<]*)</span>', s3).group(1) == "1/4"
+    for _, _, inner in ch[:2]:
+        assert rp.icon("check") in inner
+        assert "rm-w" not in inner
+
+
+def test_strip_stopped_chip(tmp_path):
+    plan = git_staged(tmp_path)
+    write_run(runs_of(tmp_path), "2026-01-02-stage-two",
+              [ev(None, "run_started"), ev(1, "failed"), ev(None, "run_stopped")])
+    cls, st, inner = strip_chips(rp.render_html(rp.load(str(plan))))[2]
+    assert "stopped" in cls and st == "stopped"
+    assert re.search(r'<span class="rm-w">([^<]*)</span>', inner).group(1) == "· stopped"
+
+
+def test_strip_escapes_text(tmp_path):
+    plan = staged(tmp_path)
+    edit_roadmap(plan, "- S4 Stage four · next", "- S4 <b>x</b> · next")
+    html = rp.render_html(rp.load(str(plan)))
+    assert html.count("&lt;b&gt;x&lt;/b&gt;") == 1
+
+
+def test_strip_info_popover(tmp_path):
+    html = rp.render_html(rp.load(str(staged(tmp_path))))
+    s3 = strip_chips(html)[2][2]
+    pid = re.search(r'popovertarget="([^"]+)"', s3).group(1)
+    pops = re.findall(r'<div class="pop" id="%s" popover data-rm>(.*?)</div>' % re.escape(pid), html, re.S)
+    assert len([p for p in pops if "The plan these tests render." in p]) == 1
+
+
+def test_sidecar_roadmap_shape(tmp_path):
+    rm = rp.sidecar(rp.load(str(chip_states_folder(tmp_path))))["roadmap"]
+    assert rm["stages"][2] == {"id": "S3", "label": "Stage two", "state": "running", "date": None,
+                               "plan": "2026-01-02-stage-two", "done": 1, "total": 4, "active": True,
+                               "info": "The plan these tests render."}
+    assert rm["project"] == "demo"
+    assert rm["path"] == "demo.roadmap.md"
+    assert len(rm["stages"]) == 6
+
+
+def test_roadmap_css_tokens():
+    names = re.findall(r"var\(--([\w-]+)\)", rp.ROADMAP_CSS)
+    assert names and set(names) <= TOKENS
+    sizes = re.findall(r"font-size:\s*([^;}]+)", rp.ROADMAP_CSS)
+    assert all(s.strip() == "12.5px" for s in sizes)
+
+
+def test_cli_progress_updates_active_chip(tmp_path):
+    plan = staged(tmp_path)
+    a = tmp_path / "a.html"
+    r = subprocess.run([PY, str(SCRIPTS / "render_plan.py"), str(plan), "--out", str(a)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert strip_chips(a.read_text(encoding="utf-8"))[2][1] == "planned"
+    prog = tmp_path / "progress.jsonl"
+    prog.write_text(json.dumps(ev(None, "run_started")) + "\n" + json.dumps(ev(1, "running")) + "\n",
+                    encoding="utf-8")
+    b = tmp_path / "b.html"
+    r = subprocess.run([PY, str(SCRIPTS / "render_plan.py"), str(plan), "--out", str(b), "--progress", str(prog)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert strip_chips(b.read_text(encoding="utf-8"))[2][1] == "running"
