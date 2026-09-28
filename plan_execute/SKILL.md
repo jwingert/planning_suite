@@ -28,12 +28,13 @@ record, in plan order, while you keep the plan page current and report to the us
 | `scripts/prepare_run.py PLAN [--repo R] [--base SHA] [--carry-over] [--json]` | lint (files at the run's base), run folder, briefs, run.json; exit 1 lint / no test command / bad input, 2 run folder does not match |
 | `scripts/progress.py RUN_DIR add\|show\|done\|summary --json` | the run's progress.jsonl |
 | `scripts/codex_review.py --check` / `--repo … --base … --out … --brief\|--plan …` | Codex review → JSON; exit 3 = no result |
+| `scripts/run_tests.py RUN_DIR start\|wait LOG` | the test command, detached; `wait` blocks ≤ 100 s, exits with its code or 124 = still running |
 | `workflow/execute_plan.js` | the Workflow script (its text is passed as `script`): tasks, reviews, fix rounds, final review |
 
 Run files live in `RUN_DIR = <git common dir>/plan_runs/<plan-stem>/`: `run.json`,
 `progress.jsonl`, `briefs/task-N.md`, `briefs/context.md` (the plan's Goal, Global
 Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final fix round),
-`reviews/`.
+`reviews/`, `logs/` (one test-command log per agent).
 
 ## Main loop
 
@@ -131,8 +132,10 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
 For each task in plan order not in `done`:
 1. **Implement** (`prompts/implementer.md`): records `running` with the task's base (the same
    on every attempt), reads the plan context and the brief, writes the brief's tests first,
-   implements, runs the test command, commits the task's files by path, writes
-   `reports/task-N.md`. BLOCKED → `blocked`, `run_stopped`, stop.
+   implements, commits the task's files by path, then runs the test command detached and
+   waits in bounded calls (`run_tests.py`: a suite can outlast one 10-min Bash call, and an
+   agent's result returns when its turn ends), writes `reports/task-N.md`. BLOCKED →
+   `blocked`, `run_stopped`, stop.
 2. **Review** the commits since the task base: a low-effort agent runs `codex_review.py …
    --brief --context` into `reviews/task-N-r<k>.json` (`task-N-a<attempt>-r<k>.json` from
    attempt 2). When Codex gives no review, or the reviewer is `claude`, a separate Claude

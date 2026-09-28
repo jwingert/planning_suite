@@ -28,10 +28,12 @@ exactly as written.
    reason; one for any other name is not.
 6. **Implement the Do steps.** Exact values are verbatim from the brief: names, numbers,
    strings, columns, paths, messages, signatures. Do not rename, round or paraphrase them.
-7. **Run the test command** from the repository root, then every check in **Done when:**.
-   All must pass, except failures the Global Constraints list as pre-existing. Never weaken,
-   skip or delete a test to get green.
-8. **Commit, then write the report.**
+7. **Commit** once the brief's tests pass, before the full run: work cut off later stays saved.
+8. **Run the test command** the way the prompt gives it (`start`, then `wait` until it prints
+   the result), then every check in **Done when:**. All must pass, except failures the Global
+   Constraints list as pre-existing. Never weaken, skip or delete a test to get green. Commit
+   each further fix.
+9. **Write the report.**
 
 ## Rulings on ambiguity
 

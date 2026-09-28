@@ -31,11 +31,13 @@ fix.
    clearly correct reading without breaking an exact value elsewhere, fix it and add a
    deviation to the report; otherwise decline it with the reason `plan defect: <what>; left
    for the user`.
-4. Run the test command from the repository root. Everything passes, except failures the
-   Global Constraints list as pre-existing; never weaken or skip a test to get there.
-5. Commit by path only: `git -C <repo> add <path> …`, never `git add -A`, `git add .` or
-   `git commit -a`, never images or secrets. Never merge, push, rebase or touch another
+4. Commit once the tests of your fixes pass, before the full run: work cut off later stays
+   saved. Commit by path only: `git -C <repo> add <path> …`, never `git add -A`, `git add .`
+   or `git commit -a`, never images or secrets. Never merge, push, rebase or touch another
    branch. Do not start subagents.
+5. Run the test command the way the prompt gives it (`start`, then `wait` until it prints the
+   result). Everything passes, except failures the Global Constraints list as pre-existing;
+   never weaken or skip a test to get there. Commit each further fix.
 
 ## Records
 

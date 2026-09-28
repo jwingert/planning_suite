@@ -408,6 +408,10 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
     assert prep.returncode == 0, prep.stderr
     rj = json.loads(prep.stdout)
     run_dir = rj["run_dir"]
+    # run_tests.py reads the test command from run.json; the fixture repo has no tests to run
+    rj["test_command"] = "echo suite ok"
+    with open(run_dir + "/run.json", "w", encoding="utf-8") as fh:
+        json.dump(rj, fh)
     head = git(repo, "rev-parse", "HEAD")
     a = dict(rj, skill_dir=str(SKILL), max_fix_rounds=2, done=[], python=sys.executable)
     rv = run_dir + "/reviews/"
@@ -424,13 +428,16 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
     assert out["error"] is None
     cmds = [c for call in out["calls"] for c in re.findall(r"`([^`\n]+)`", call["prompt"])
             if c.startswith(sys.executable + " ")]
-    assert len(cmds) == 14  # running x2, fixing, 4 reviews x2 (codex + record), 3 records
+    # running x2, fixing, 4 reviews x2 (codex + record), 3 records, start + wait x3 (2 implement, 1 fix)
+    assert len(cmds) == 20
     printed = []
     for c in cmds:
         res = subprocess.run(["bash", "-c", c], capture_output=True, text=True, env=base_env())
         assert res.returncode == 0, (c, res.stdout, res.stderr)
         printed.append(res.stdout)
     assert printed[0].strip().endswith("base " + head)   # the running event names the task base
+    waits = [p for c, p in zip(cmds, printed) if "/run_tests.py" in c and " wait " in c]
+    assert len(waits) == 3 and all(p.rstrip().endswith("suite ok\n\nrun_tests exit 0") for p in waits)
     for name in ("task-1-r1.json", "task-1-r2.json", "task-2-r1.json", "final-r1.json"):
         assert json.loads(open(rv + name).read())["verdict"] == "needs-attention"
     show = subprocess.run([sys.executable, str(SKILL / "scripts" / "progress.py"), run_dir,
@@ -446,3 +453,19 @@ def test_quotes_in_paths_are_shell_safe(tmp_path):
     out = simulate(tmp_path, run_args(skill_dir="/it's/plan_execute"))
     p = prompt(out, "Task 1 · implement")
     assert "python3 '/it'\\''s/plan_execute/scripts/progress.py'" in p
+
+
+def test_every_agent_runs_the_tests_detached_into_its_own_log(tmp_path):
+    out = simulate(tmp_path, run_args(attempt=2), responses={
+        "Task 1 · review 1": {"codex_ok": False}, "Task 1 · review 1 (claude)": review(m=1),
+        "Task 1 · review 2": review("approve"), "Final review 1": review(m=1)})
+    run_tests = "python3 '/skills/plan_execute/scripts/run_tests.py' '%s'" % RUN
+    for label, log in (("Task 1 · implement", "task-1-a2-implement"),
+                       ("Task 1 · review 1 (claude)", "task-1-a2-review-1"),
+                       ("Task 1 · fix 1", "task-1-a2-fix-1"),
+                       ("Final fix", "final-a2-fix-1")):
+        p = prompt(out, label)
+        path = "'%s/logs/%s.log'" % (RUN, log)
+        assert "`%s start %s`" % (run_tests, path) in p, label
+        assert "`%s wait %s`" % (run_tests, path) in p, label
+        assert "`python -m pytest tests -q`" in p and "Never wait by ending your turn" in p, label

@@ -58,7 +58,17 @@ const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'"
 const code = (s) => '`' + s + '`'
 const PROGRESS = PY + ' ' + q(SKILL + '/scripts/progress.py') + ' ' + q(RUN) + ' add'
 const CODEX = PY + ' ' + q(SKILL + '/scripts/codex_review.py')
-const TEST_LINE = 'Test command (from the plan): ' + code(A.test_command) + ', run from ' + A.repo + '.'
+// A test command can outlast one Bash call (10 min at most), and an agent's result returns the
+// moment its turn ends, so every agent starts it detached and waits in bounded calls.
+const RUN_TESTS = PY + ' ' + q(SKILL + '/scripts/run_tests.py') + ' ' + q(RUN)
+function testLine(name) {
+  const log = q(RUN + '/logs/' + name + '.log')
+  return 'Test command (from the plan): ' + code(A.test_command) + ', run from ' + A.repo + '. ' +
+    'Run it with ' + code(RUN_TESTS + ' start ' + log) + ', then ' + code(RUN_TESTS + ' wait ' + log) +
+    ', which prints the result and exits with its code, or prints `still running` after 100 s: ' +
+    'then run the same wait again. Never wait by ending your turn or with Monitor: ' +
+    'your result returns the moment your turn ends.'
+}
 const CONTEXT_LINE = 'The plan context (its Goal, Global Constraints and task list; the constraints bind ' +
   'every task, a failure they list as pre-existing is not yours to fix, and the other tasks deliver the ' +
   'rest of the Goal): ' + CONTEXT
@@ -172,7 +182,7 @@ function implementPrompt(t) {
     '2. Read ' + SKILL + '/prompts/implementer.md and follow it.',
     '3. ' + CONTEXT_LINE,
     '4. Your brief (the task text): ' + t.brief,
-    '5. ' + TEST_LINE,
+    '5. ' + testLine('task-' + t.n + TAG + '-implement'),
     '6. Write your report to ' + t.report + ' in the format implementer.md gives.',
     deps.length ? '\nReports of the tasks this one depends on (their deviations bind you):\n' + deps.join('\n') : null,
     '',
@@ -233,7 +243,7 @@ function claudePrompt(scope, k, base, head) {
     '1. Read ' + SKILL + '/prompts/reviewer.md and follow it.',
     '2. The specification: ' + spec + '.',
     '3. Base: ' + base + '. Declined findings with reasons: ' + b.declined + ' (if it exists).',
-    '4. ' + TEST_LINE,
+    '4. ' + testLine((b.isTask ? 'task-' + b.t.n : 'final') + TAG + '-review-' + k),
     '5. Write the review JSON to ' + b.out + '.',
     '6. Record it: ' + code(b.record),
     '',
@@ -261,7 +271,7 @@ function fixPrompt(scope, round, reviewPath, base) {
     '2. Read ' + SKILL + '/prompts/fixer.md and follow it.',
     '3. Findings to address: ' + reviewPath,
     '4. ' + spec + ' The changes under review: ' + code('git -C ' + A.repo + ' diff ' + base + '..HEAD') + '.',
-    '5. ' + TEST_LINE,
+    '5. ' + testLine((isTask ? 'task-' + t.n : 'final') + TAG + '-fix-' + round),
     '6. Append a `## Fix round ' + round + '` section to ' + report + ' and one entry per declined finding to ' + declined + '.',
     '',
     'Rules:',

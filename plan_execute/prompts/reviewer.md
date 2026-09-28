@@ -37,8 +37,9 @@ Change no file in the repository and make no commit.
     silenced error, a wrong or stale comment, docstring or doc (a docs task is checked
     against the code it documents). Performance only where the specification names a size
     or time.
-11. Run the test command once. A failing test is a finding, unless the Global Constraints list
-    it as pre-existing.
+11. Run the test command once, the way the prompt gives it (`start`, then `wait` until it
+    prints the result). A failing test is a finding, unless the Global Constraints list it as
+    pre-existing.
 12. Read the declined file if it exists. Raise a declined finding again only if its reason is
     wrong, and say why in the body (step 1's finding stands while the tree is dirty).
 13. A defect in the specification itself (a contradiction, an impossible value) is a finding
