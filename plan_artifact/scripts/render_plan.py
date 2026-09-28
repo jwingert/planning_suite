@@ -29,6 +29,7 @@ plan_core.py. Standard library only; Python 3.9+.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import html
 import json
@@ -2392,16 +2393,48 @@ def _sec(sid: str, title: str, body: str, actions: str = "") -> str:
 
 
 STATE_WORD = {"review": "in review"}
-RE_WHEN = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$")
+RE_WHEN = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?[0-5]\d)?$")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 TASK_KEY = "state · commit · verdict · findings critical/high/medium/low · fix round · note"
 
 
-def _when(t: str) -> str:
+def _when(t: str, tz: Optional[datetime.tzinfo] = None) -> str:
+    """A progress time as the page prints it. With a zone: in `tz` (default: this machine's zone)
+    on a 12-hour clock, `Sep 24, 9:40 AM PDT`; the page script (`TIME_JS`) rewrites it into the
+    viewer's zone. Without a zone: `2026-09-24 16:40`, as written. Anything else: unchanged."""
     mm = RE_WHEN.match(t)
     if not mm:
         return t
-    zone = mm.group(3) or ""
-    return "%s %s%s" % (mm.group(1), mm.group(2), " UTC" if zone == "Z" else (" " + zone if zone else ""))
+    day, hh, mi, zone = mm.groups()
+    if not zone:
+        return "%s %s:%s" % (day, hh, mi)
+    sign, z = (-1 if zone[0] == "-" else 1), zone[1:].replace(":", "")
+    off = datetime.timedelta(0) if zone == "Z" else sign * datetime.timedelta(hours=int(z[:2]), minutes=int(z[2:]))
+    try:
+        at = datetime.datetime.strptime("%s %s:%s" % (day, hh, mi), "%Y-%m-%d %H:%M")
+        at = at.replace(tzinfo=datetime.timezone(off)).astimezone(tz)
+    except (ValueError, OverflowError):      # month 13, hour 25, offset of 24 h or more, year 1 or 9999
+        return t
+    return "%s %d, %d:%02d %s %s" % (MONTHS[at.month - 1], at.day, at.hour % 12 or 12, at.minute,
+                                     "AM" if at.hour < 12 else "PM", at.tzname())
+
+
+# A zoned `<time datetime>` in the viewer's own zone, as `_when` prints it; null = keep the text.
+# Parsed field by field like RE_WHEN (`new Date(s)` rolls Feb 30 over to Mar 2). Intl's en-US names
+# US zones (`PDT`) and prints others as offsets (`GMT+9`).
+TIME_JS = r"""
+function localTime(s){
+  var m=/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:(Z)|([+-])(\d{2}):?([0-5]\d))$/.exec(s);
+  if(!m){return null;}
+  var f=m.slice(1,6).map(Number),wall=new Date(Date.UTC(f[0],f[1]-1,f[2],f[3],f[4]));
+  if(wall.getUTCFullYear()!==f[0]||wall.getUTCMonth()!==f[1]-1||wall.getUTCDate()!==f[2]||
+     wall.getUTCHours()!==f[3]||wall.getUTCMinutes()!==f[4]){return null;}
+  var off=m[6]?0:(m[7]==='-'?-1:1)*(Number(m[8])*60+Number(m[9]));
+  if(Math.abs(off)>=1440){return null;}
+  return new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',
+    hour12:true,timeZoneName:'short'}).format(new Date(wall.getTime()-off*60000)).replace(/\s/g,' ');
+}
+"""
 
 
 def progress_line(pr: Progress, task_ns: List[int]) -> str:
@@ -3110,6 +3143,9 @@ JS = r"""
 'use strict';
 var d=document,root=d.documentElement,M=window.mermaid||null;
 var FINE=!!(window.matchMedia&&matchMedia('(hover: hover) and (pointer: fine)').matches);
+""" + TIME_JS + r"""
+try{d.querySelectorAll('time[datetime]').forEach(function(el){
+  var s=localTime(el.getAttribute('datetime'));if(s){el.textContent=s;}});}catch(e){}
 /* ---- popovers: native popover + popovertarget; positioned under the trigger; hover (fine pointers) and
    keyboard focus also open them, click pins them; never hover-only */
 var anchorOf=new Map(),pinned=new Map(),openSet=new Set(),hideTimer=null;

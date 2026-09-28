@@ -2,10 +2,14 @@
 
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest <this dir> -q -p no:cacheprovider
 """
+import datetime
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -342,11 +346,27 @@ def test_task_events_after_a_stop_reopen_the_run():
 
 # --------------------------------------------------------------------------- page
 
-def test_progress_line_on_example():
+@pytest.fixture
+def machine_zone(monkeypatch):
+    """Sets this machine's zone for the test by name; the zone is restored after it."""
+    def set_zone(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield set_zone
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.fixture
+def pacific(machine_zone):
+    machine_zone("America/Los_Angeles")
+
+
+def test_progress_line_on_example(pacific):
     m = model()
     page = rp.render_html(m, example_progress(m))
     text = hook(page, "progress")
-    assert text == "progress 2 of 5 done · Task 3 fixing, round 1 updated 2026-09-24 16:40 UTC"
+    assert text == "progress 2 of 5 done · Task 3 fixing, round 1 updated Sep 24, 9:40 AM PDT"
     assert page.index('data-m="tiles"') < page.index('data-m="progress"') < page.index("</header>")
     # each part stays on one line; lines break only at the separators
     assert '<span class="pg-p">2 of 5 done</span> · <span class="pg-p">Task 3 fixing, round 1</span>' in page
@@ -355,6 +375,56 @@ def test_progress_line_on_example():
     segs = re.findall(r'<span class="pg-seg (\w+)"></span>', page)
     assert segs == ["done", "done", "fixing", "none", "none"]
     assert re.search(r'<div class="pg-bar" aria-hidden="true">', page)
+
+
+# (written time, renderer text on a Los Angeles machine, page-script text for a Los Angeles viewer)
+TIMES = [
+    ("2026-09-24T16:40:55Z", "Sep 24, 9:40 AM PDT", "Sep 24, 9:40 AM PDT"),
+    ("2026-09-24T19:05:00Z", "Sep 24, 12:05 PM PDT", "Sep 24, 12:05 PM PDT"),
+    ("2026-09-25T07:30:00Z", "Sep 25, 12:30 AM PDT", "Sep 25, 12:30 AM PDT"),
+    ("2026-12-01T20:00:00Z", "Dec 1, 12:00 PM PST", "Dec 1, 12:00 PM PST"),
+    ("2026-09-24T18:40:00+02:00", "Sep 24, 9:40 AM PDT", "Sep 24, 9:40 AM PDT"),
+    ("2026-09-24 11:15-05:30", "Sep 24, 9:45 AM PDT", "Sep 24, 9:45 AM PDT"),
+    ("2026-09-24T18:40+0200", "Sep 24, 9:40 AM PDT", "Sep 24, 9:40 AM PDT"),
+    ("2026-11-01T08:30:00Z", "Nov 1, 1:30 AM PDT", "Nov 1, 1:30 AM PDT"),
+    ("2026-11-01T09:30:00Z", "Nov 1, 1:30 AM PST", "Nov 1, 1:30 AM PST"),
+    ("2026-09-24T16:40:55", "2026-09-24 16:40", None),
+    ("2026-13-40T16:40Z", "2026-13-40T16:40Z", None),
+    ("2026-02-30T10:00:00Z", "2026-02-30T10:00:00Z", None),
+    ("2026-09-24T24:00:00Z", "2026-09-24T24:00:00Z", None),
+    ("2026-09-24T16:60Z", "2026-09-24T16:60Z", None),
+    ("2026-09-24T16:40+05:99", "2026-09-24T16:40+05:99", None),
+    ("2026-09-24T16:40+24:00", "2026-09-24T16:40+24:00", None),
+    ("yesterday", "yesterday", None),
+]
+
+
+@pytest.mark.parametrize("t,shown,_", TIMES)
+def test_progress_time_is_local_on_a_12_hour_clock(pacific, t, shown, _):
+    assert rp._when(t) == shown
+
+
+def test_progress_time_follows_this_machines_zone(machine_zone):
+    machine_zone("Asia/Kolkata")
+    assert rp._when("2026-09-24T16:40:55Z") == "Sep 24, 10:10 PM IST"
+
+
+def test_progress_time_in_a_named_zone():
+    assert rp._when("2026-09-24T16:40:55Z", datetime.timezone.utc) == "Sep 24, 4:40 PM UTC"
+    assert rp._when("2026-09-24T00:05:00+00:00", datetime.timezone.utc) == "Sep 24, 12:05 AM UTC"
+
+
+def test_page_script_rewrites_every_progress_time():
+    assert rp.TIME_JS in rp.JS
+    assert "d.querySelectorAll('time[datetime]')" in rp.JS and "el.textContent=s" in rp.JS
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not on PATH")
+def test_page_script_prints_the_viewers_zone_as_the_renderer_does():
+    script = rp.TIME_JS + "\nconsole.log(JSON.stringify(%s.map(localTime)));" % json.dumps([t for t, _, _ in TIMES])
+    out = subprocess.run(["node", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         env=dict(os.environ, TZ="America/Los_Angeles"), check=True)
+    assert json.loads(out.stdout) == [js for _, _, js in TIMES]
 
 
 def test_progress_line_counts_failures_and_empty_file():
