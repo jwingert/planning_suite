@@ -189,19 +189,29 @@ def test_runs_root_is_git_common_dir(tmp_path):
     assert rp.runs_root(str(alone)) is None
 
 
-@pytest.mark.parametrize("events,expect", [
-    ([], ("planned", None, None)),
-    ([ev(None, "run_started"), ev(1, "running")], ("running", 0, 4)),
-    ([ev(None, "run_started"), ev(1, "done")], ("running", 1, 4)),
-    ([ev(None, "run_started"), ev(1, "done"), ev(2, "failed"), ev(None, "run_stopped")], ("stopped", 1, 4)),
-    (ALL_DONE, ("done", 4, 4)),
-    ([ev(None, "run_started"), ev(1, "done"), ev(None, "run_stopped"), ev(2, "running")], ("running", 1, 4)),
-    (None, ("planned", None, None)),
+def test_runs_root_without_git_is_none(tmp_path, monkeypatch):
+    plan = git_staged(tmp_path)
+
+    def no_git(*a, **k):
+        raise FileNotFoundError("git")
+    monkeypatch.setattr(rp.subprocess, "run", no_git)
+    assert rp.runs_root(str(plan.parent)) is None
+
+
+@pytest.mark.parametrize("events,expect,tasks", [
+    ([], ("planned", None, None), (1, 2, 3, 4)),
+    ([ev(None, "run_started"), ev(1, "running")], ("running", 0, 4), (1, 2, 3, 4)),
+    ([ev(None, "run_started"), ev(1, "done")], ("running", 1, 4), (1, 2, 3, 4)),
+    ([ev(None, "run_started"), ev(1, "done"), ev(2, "failed"), ev(None, "run_stopped")], ("stopped", 1, 4), (1, 2, 3, 4)),
+    (ALL_DONE, ("done", 4, 4), (1, 2, 3, 4)),
+    ([ev(None, "run_started"), ev(1, "done"), ev(None, "run_stopped"), ev(2, "running")], ("running", 1, 4), (1, 2, 3, 4)),
+    (None, ("planned", None, None), (1, 2, 3, 4)),
+    ([ev(None, "run_started"), ev(2, "done"), ev(7, "running")], ("running", 1, 3), (2, 5, 7)),
 ])
-def test_stage_state_from_run_folder(tmp_path, events, expect):
+def test_stage_state_from_run_folder(tmp_path, events, expect, tasks):
     plan = git_staged(tmp_path)
     if events is not None:
-        write_run(runs_of(tmp_path), "2026-01-01-stage-one", events)
+        write_run(runs_of(tmp_path), "2026-01-01-stage-one", events, tasks)
     s2 = by_id(rp.load(str(plan)))["S2"]
     assert (s2.state, s2.done, s2.total) == expect
     assert s2.active is False
@@ -215,6 +225,12 @@ def test_active_stage_reads_progress_arg(tmp_path):
     s3 = by_id(m, pr)["S3"]
     assert (s3.state, s3.done, s3.total) == ("running", 0, 4)
     assert s3.active is True and s3.progress is pr
+    s2 = by_id(m, pr)["S2"]
+    assert (s2.state, s2.done, s2.total, s2.active, s2.progress) == ("planned", None, None, False, None)
+    write_run(runs_of(tmp_path), "2026-01-01-stage-one", ALL_DONE, (1, 2, 3, 4, 5))
+    s2 = by_id(m, pr)["S2"]
+    assert (s2.state, s2.done, s2.total, s2.active) == ("done", 4, 5, False)
+    assert s2.progress is not pr
     s3 = by_id(m)["S3"]
     assert (s3.state, s3.done, s3.total) == ("done", 4, 4)
     assert s3.active is True
@@ -223,6 +239,8 @@ def test_active_stage_reads_progress_arg(tmp_path):
 def test_set_aside_runs_ignored(tmp_path):
     plan = git_staged(tmp_path)
     write_run(runs_of(tmp_path), "2026-01-01-stage-one.abcd1234", ALL_DONE)
+    write_run(runs_of(tmp_path), "2026-01-01-stage-one.abcd1234-2", ALL_DONE)
+    write_run(runs_of(tmp_path), "2026-01-01-stage-one.old-3", ALL_DONE)
     assert by_id(rp.load(str(plan)))["S2"].state == "planned"
 
 
@@ -232,23 +250,53 @@ def test_no_git_plan_stages_planned(tmp_path):
     assert st["S2"].state == "planned" and st["S3"].state == "planned"
     assert st["S1"].state == "done" and st["S1"].stage.date == "2026-01-01"
     assert (st["S4"].state, st["S5"].state, st["S6"].state) == ("next", "later", "deferred")
+    for sid in ("S1", "S4", "S5", "S6"):
+        s = st[sid]
+        assert (s.done, s.total, s.active, s.progress) == (None, None, False, None)
+    assert st["S3"].active is True and st["S2"].active is False
 
 
 def test_run_without_run_json_counts_event_tasks(tmp_path):
     plan = git_staged(tmp_path)
     d = runs_of(tmp_path) / "2026-01-01-stage-one"
     d.mkdir(parents=True)
-    (d / "progress.jsonl").write_text(json.dumps(ev(1, "done")) + "\n" + json.dumps(ev(3, "running")) + "\n",
+    (d / "progress.jsonl").write_text(json.dumps(ev(3, "running")) + "\n" + json.dumps(ev(1, "done")) + "\n",
                                       encoding="utf-8")
     s2 = by_id(rp.load(str(plan)))["S2"]
     assert (s2.state, s2.done, s2.total) == ("running", 1, 2)
+    assert list(s2.progress.tasks) == [3, 1]
 
 
 def test_unreadable_progress_warns_and_plans(tmp_path, capsys):
     plan = git_staged(tmp_path)
-    (runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl").mkdir(parents=True)
+    bad = runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl"
+    bad.mkdir(parents=True)
     m = rp.load(str(plan))
     capsys.readouterr()
     assert by_id(m)["S2"].state == "planned"
     err = capsys.readouterr().err
-    assert len([l for l in err.splitlines() if l.startswith("roadmap:")]) == 1
+    lines = [l for l in err.splitlines() if l.startswith("roadmap:")]
+    assert len(lines) == 1
+    with pytest.raises(OSError) as e:
+        with open(str(bad), "rb") as fh:
+            fh.read()
+    assert lines[0] == "roadmap: %s: %s" % (bad, e.value.strerror)
+
+
+def test_carry_over_between_reads_keeps_one_run(tmp_path, monkeypatch):
+    """prepare_run's carry-over renames the run folder aside and writes a new one; when that
+    happens between reading progress.jsonl and run.json, both still come from the old run."""
+    plan = git_staged(tmp_path)
+    runs = runs_of(tmp_path)
+    old = [ev(None, "run_started"), ev(1, "done"), ev(None, "run_done")]
+    write_run(runs, "2026-01-01-stage-one", old, (1,))
+    real = rp.parse_progress
+
+    def carry_over(text):
+        (runs / "2026-01-01-stage-one").rename(runs / "2026-01-01-stage-one.abcd1234")
+        write_run(runs, "2026-01-01-stage-one", [], (1, 2, 3, 4, 5))
+        return real(text)
+    m = rp.load(str(plan))
+    monkeypatch.setattr(rp, "parse_progress", carry_over)
+    s2 = by_id(m)["S2"]
+    assert (s2.state, s2.done, s2.total) == ("done", 1, 1)
