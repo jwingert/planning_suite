@@ -1,0 +1,129 @@
+# Review loop
+
+Read this when a review result looks wrong, when you explain a task's end state to the user, or
+when you rerun a review by hand. `SKILL` = the plan_execute folder; `RUN_DIR` = the run folder.
+
+## Who reviews
+
+- **Codex** (run.json `reviewer: "codex"`): a low-effort agent relays one command,
+  `SKILL/scripts/codex_review.py`, which runs the Codex companion's adversarial review over the
+  commits since the task's base, with the plan context and the task text as its focus. The
+  relay does not review the code itself. `prepare_run.py` picks Codex when
+  `codex_review.py --check` prints `ready`, and checks again on every prepare.
+- **Claude** (`reviewer: "claude"`, or Codex gave no review): a separate agent at the default
+  effort follows `prompts/reviewer.md` and writes the same JSON shape itself; retried once.
+
+```
+python3 SKILL/scripts/codex_review.py --check
+python3 SKILL/scripts/codex_review.py --repo REPO --base SHA --out OUT.json --brief BRIEF [--context CONTEXT] [--declined FILE] [--model M] [--timeout S]
+python3 SKILL/scripts/codex_review.py --repo REPO --base SHA --out OUT.json --plan PLAN [--declined FILE] [--model M] [--timeout S]
+```
+
+- `--context`: the plan's Goal, Global Constraints and task list (`RUN_DIR/briefs/context.md`);
+  placed before the task text. A failure the constraints list as pre-existing is not a
+  finding. The Goal is delivered by all tasks together: a task-scope `plan:` finding must name
+  a gap that no listed task covers.
+- Codex's sandbox is read-only: the focus text says a test that fails only because it cannot
+  write (caches, capture temp files) is not a finding.
+- `--declined`: the declined-findings file; every review of the task (or of the branch) gets it.
+- `--timeout`: seconds before Codex is given up (default 1200, or `$CODEX_REVIEW_TIMEOUT`). The
+  Workflow passes 540, under the Bash tool's 10-minute cap.
+- A SIGTERM, SIGHUP or SIGINT to `codex_review.py` kills the companion's process group, so a
+  cut-off review never writes OUT.json late.
+
+| exit | meaning |
+|---|---|
+| 0 | OUT.json written; prints `verdict · N findings (c/h/m/l)` |
+| 1 / 2 | bad arguments, missing file, base not a commit |
+| 3 | Codex gave no parseable result or timed out; what it printed is in `OUT.json.raw.txt`; the Claude reviewer takes over |
+
+The companion is `$CODEX_COMPANION`, else the newest
+`<config>/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs`, where `<config>` is
+`$CLAUDE_CONFIG_DIR` when it is set and holds one, else `~/.claude`. The Codex model and
+reasoning effort come from `~/.codex/config.toml` unless `--model` is given (Workflow arg
+`codex_model`).
+
+## Review JSON
+
+```json
+{"verdict": "approve | needs-attention",
+ "summary": "…",
+ "findings": [{"severity": "critical | high | medium | low", "title": "…", "body": "…",
+               "file": "path", "line_start": 1, "line_end": 3, "confidence": 0.8,
+               "recommendation": "…"}],
+ "next_steps": ["…"]}
+```
+
+A finding whose title starts `plan:` reports a defect in the task text, not the code. Collect
+these for the retro.
+
+## Severity
+
+- **critical:** data loss or corruption, security hole, crash or wrong result on the main path,
+  core requirement not met.
+- **high:** required behaviour or exact value wrong or missing; existing caller broken; a listed
+  test missing or not testing what its name says (it would pass a plausible wrong
+  implementation); uncommitted changes at review (added by `codex_review.py`, or by the
+  Claude reviewer at `prompts/reviewer.md` step 1; it stands even when declined); a Review
+  Focus line no test pins; an interface between tasks that differs.
+- **medium:** a named input mishandled; a realistic error path unhandled; a test weaker than
+  specified; a change outside the task's scope; a broken written convention (`AGENTS.md` /
+  `CLAUDE.md`, Global Constraints); a re-implemented helper or swallowed error; a wrong or stale
+  comment or doc.
+- **low:** no concrete cost (wording, missing docstring, dead code). Taste is not a finding.
+
+## Files
+
+In `RUN_DIR/reviews/` (`-a<attempt>` appears from the run's second attempt on, so earlier
+attempts' files stay):
+
+| file | written by |
+|---|---|
+| `task-N[-a<attempt>]-r1.json` | first review of Task N |
+| `task-N[-a<attempt>]-r<k+1>.json` | re-review after fix round k |
+| `OUT.json.raw.txt` | only when Codex ran and gave no parseable result |
+| `task-N-declined.md` | fixer (or the user overruling): declined findings with reasons; passed to every review of Task N |
+| `final[-a<attempt>]-r1.json`, `-r2.json`, `final-declined.md` | the whole-branch review and its one fix round |
+
+The final fix round's report is `RUN_DIR/reports/final.md`.
+
+## The loop per task
+
+1. Review 1 of the commits since the task base.
+2. While the verdict is `needs-attention`, critical + high + medium > 0, and fix rounds <
+   `max_fix_rounds` (default 2): the fixer addresses the findings (or declines them with a
+   reason citing the task text or code), then a re-review runs.
+3. End state:
+
+| what happened | state | note |
+|---|---|---|
+| last review `approve` | done | `approve` (plus any open counts) |
+| only low findings left | done | `open: N low` |
+| only medium left (fix rounds used up) | done | `open: N medium` |
+| critical or high left | failed | `open: …`; the run stops (`run_stopped`) |
+| no review result (Codex and Claude both gave none) | failed | `no review result`; the run stops |
+| the fixer gave no result | failed | `fixer gave no result in round K`; the run stops |
+| the re-review after a fix gave no result | failed | `no review result after fix round K`; the run stops |
+
+An implementer that returns BLOCKED (or no result) ends the task `blocked` and stops the run.
+
+## Final review
+
+After the last task: one review with `--plan` over the whole branch from the run's base
+(`final_review` event). If it needs attention with critical, high or medium findings: one fix
+round and one re-review. Then `run_done` with the note `final: <verdict> · open c/h/m/l`
+(`· before the fix` when the fixer or the re-review gave no result, so the counts are the
+first review's). Open final findings go to the user; they are not fixed further automatically.
+
+## Rerun a review by hand
+
+```
+python3 SKILL/scripts/codex_review.py --repo REPO --base <task base> --out RUN_DIR/reviews/task-N-r9.json --brief RUN_DIR/briefs/task-N.md --context RUN_DIR/briefs/context.md --declined RUN_DIR/reviews/task-N-declined.md
+python3 SKILL/scripts/progress.py RUN_DIR add --task N --state review --findings-json <that file>
+```
+
+- The task base is the `base` on the task's first `running` event in `RUN_DIR/progress.jsonl`,
+  also the **Base:** line of `RUN_DIR/reports/task-N.md`.
+- A `review` event takes a finished task out of `done`. For a task that is already done, record
+  nothing, or record its end state again afterwards
+  (`… add --task N --state done --note '<note>'`).

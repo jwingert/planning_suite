@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "mermaid": "11.17.2",
+    "undici": "^7.29.1"
+  }
+}

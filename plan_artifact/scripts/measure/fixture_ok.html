@@ -1,0 +1,170 @@
+<title>Fixture plan</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<style>
+/* measure_page fixture: follows the hook contract and should pass every check */
+:root{--ground:#F2F4F6;--surface:#FFFFFF;--sunken:#E8ECF0;--ink:#17202A;--muted:#5A6573;--rule:#D3D9E0;
+  --accent:#0E6A87;--accent-soft:#DDEEF3;--warn:#8A4500;--warn-soft:#F6E9DA;--danger:#A4261C;--danger-soft:#F7E1DE;
+  --sans:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --ground:#0E1217;--surface:#151A21;--sunken:#1C232C;--ink:#E3E7ED;--muted:#97A2B0;--rule:#2A323C;
+  --accent:#5DB7D5;--accent-soft:#15313B;--warn:#F2A457;--warn-soft:#3A2A17;--danger:#F08A80;--danger-soft:#3B1D1A}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --ground:#0E1217;--surface:#151A21;--sunken:#1C232C;--ink:#E3E7ED;--muted:#97A2B0;--rule:#2A323C;
+  --accent:#5DB7D5;--accent-soft:#15313B;--warn:#F2A457;--warn-soft:#3A2A17;--danger:#F08A80;--danger-soft:#3B1D1A}
+*,*::before,*::after{box-sizing:border-box}
+body{background:var(--ground);color:var(--ink);font:400 15px/1.5 var(--sans);margin:0}
+.wrap{max-width:1120px;margin:0 auto;padding-inline:16px;padding-block:24px 40px}
+h1,h2,p,ol,ul,figure,table{margin:0}
+.d{font-size:24px;line-height:1.2;font-weight:600}
+.c{font-size:12.5px;line-height:1.35}
+.muted{color:var(--muted)}
+code{font-family:var(--mono);font-size:inherit;overflow-wrap:anywhere}
+.eyebrow{text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.tile{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:12px}
+.tile .n{display:block;font-size:24px;font-weight:600;line-height:1.2}
+.tile .l{font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.tile.warn .n{color:var(--warn)}
+.needs{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35;padding:3px 8px;border-radius:4px;background:var(--sunken);color:var(--ink);text-decoration:none}
+.phases{list-style:none;padding:0;display:flex;gap:12px;margin-top:14px}
+.step{flex:1;background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.step.long{border-top:3px solid var(--accent)}
+@media (max-width:640px){.phases{flex-direction:column}}
+section{margin-top:32px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule)}
+button.info{background:none;border:0;padding:2px;color:var(--muted);cursor:pointer;transition:color .12s}
+button.info:hover,button.info:focus-visible{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+.ic{width:16px;height:16px;stroke:currentColor;stroke-width:1.75;fill:none;vertical-align:-3px}
+[popover]{max-width:320px;padding:10px 12px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);color:var(--ink);font-size:12.5px;line-height:1.35}
+.diagram{overflow-x:auto;background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:12px;margin-top:8px}
+table{border-collapse:collapse;width:100%}
+td{padding:6px 8px 6px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+details{border-bottom:1px solid var(--rule);padding:8px 0}
+details pre{overflow-x:auto;background:var(--sunken);padding:8px;margin:8px 0 0;font:12.5px/1.35 var(--mono)}
+footer{margin-top:32px;color:var(--muted)}
+</style>
+<!-- Lucide icons (ISC license) inlined below -->
+<div class="wrap">
+<header>
+  <p class="c eyebrow">plan · 0123abcd</p>
+  <h1 class="d" data-m="headline">One registry resolves every backend name</h1>
+  <div class="tiles" data-m="tiles">
+    <div class="tile" data-m="tile"><span class="n">4</span><span class="l">tasks</span></div>
+    <div class="tile" data-m="tile"><span class="n">6</span><span class="l">files</span></div>
+    <div class="tile" data-m="tile"><span class="n">3</span><span class="l">tests</span></div>
+    <div class="tile warn" data-m="tile"><span class="n">1</span><span class="l">flags</span></div>
+  </div>
+  <p class="c muted" style="margin-top:8px">spec <code>fixture-design.md</code>
+    <button class="info" popovertarget="p-paths" aria-label="about the plan files"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></button></p>
+  <div id="p-paths" popover>Plan file <code>docs/drafts/fixture.md</code> at sha 0123abcd. Spec lives next to it.</div>
+  <nav class="needs" data-m="needs">
+    <a class="chip" href="#decisions"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9"/></svg><span data-m="label">1 decision</span></a>
+    <a class="chip" href="#decisions"><svg class="ic" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-2a2 2 0 0 0-4 0"/></svg><span data-m="label">1 manual step</span></a>
+    <a class="chip" href="#changes"><svg class="ic" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></svg><span data-m="label">1 behavior change</span></a>
+    <a class="chip" href="#changes"><svg class="ic" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/></svg><span data-m="label">1 flag</span></a>
+  </nav>
+  <ol class="phases" data-m="phases">
+    <li class="step long"><span data-m="label">Freeze fixtures</span> <span class="chip">#1</span></li>
+    <li class="step long"><span data-m="label">Contract types</span> <span class="chip">#2</span> <span class="chip">#3</span></li>
+    <li class="step"><span data-m="label">Registry</span> <span class="chip">#4</span></li>
+  </ol>
+  <p class="c muted" style="margin-top:6px">#n = task, runs in this order · accent = longest chain</p>
+</header>
+
+<section id="decisions">
+  <h2 class="d" data-m="title">One decision and one manual step</h2>
+  <div class="row"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/></svg>
+    <span data-m="label">package stays <code>pkg/matching/</code></span> <span class="chip">#2</span>
+    <button class="info" popovertarget="p-dec1" aria-label="about the package decision"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></button></div>
+  <div id="p-dec1" popover>No top-level <code>matching/</code> package until the repository split. Old imports keep working through shims.</div>
+  <div class="row"><svg class="ic" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5"/></svg>
+    <span data-m="label">copy three pilot results before Task 1</span> <span class="chip">#1</span>
+    <button class="info" popovertarget="p-man1" aria-label="about the manual copy"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></button></div>
+  <div id="p-man1" popover>Copy from <code>/srv/data/matching/runs</code>. Stop if any file exceeds 2 MB, e.g. Task 1 fixtures. Ask first.</div>
+</section>
+
+<section id="changes">
+  <h2 class="d" data-m="title">One behavior change, one flag</h2>
+  <table>
+    <tr><td data-m="label">result file</td><td><span data-m="bc-old">format 1 written</span> → <span data-m="bc-new">format 2 written, 1 read</span></td><td><span class="chip">#3</span></td></tr>
+    <tr><td data-m="label">path not in git</td><td class="muted">1 path</td><td><span class="chip">#4</span></td></tr>
+  </table>
+</section>
+
+<section id="architecture">
+  <h2 class="d" data-m="title">Callers reach backends through one registry</h2>
+  <figure data-m="diagram" data-kind="architecture">
+    <figcaption class="c muted" data-m="title">launch path · accent = new</figcaption>
+    <div class="diagram"><pre class="mermaid">flowchart LR
+  callers["callers"] -->|launch| runner["runner"]
+  runner -->|looks up| registry["registry"]
+  registry -->|returns| spec["backend spec"]
+</pre></div>
+  </figure>
+  <div id="p-n-callers" popover>The viewers and <code>gui.py</code>. Task 4 moves them onto the runner.</div>
+  <div id="p-n-runner" popover><code>run/runner.py</code>, created in Task 4.</div>
+  <div id="p-n-registry" popover><code>backends/registry.py</code>, created in Task 3.</div>
+  <div id="p-n-spec" popover><code>contract/spec.py</code>, created in Task 2.</div>
+</section>
+
+<section id="workflow">
+  <h2 class="d" data-m="title">Every group checked before a folder exists</h2>
+  <figure data-m="diagram" data-kind="workflow">
+    <figcaption class="c muted" data-m="title">runner path</figcaption>
+    <div class="diagram"><pre class="mermaid">flowchart LR
+  w1["backend id"] -->|looks up| w2["spec"]
+  w2 -->|validates| w3["groups"]
+</pre></div>
+  </figure>
+</section>
+
+<section id="tasks">
+  <h2 class="d" data-m="title">Four tasks in three phases</h2>
+  <details><summary><span class="chip">#1</span> <span data-m="label">Freeze golden fixtures from the pilot runs</span></summary>
+    <div data-m="verbatim"><p>Copy the three pilot result folders into the fixtures directory, check that each loads with the format 1 reader, and commit them unchanged so later tasks can compare against frozen outputs.</p>
+    <pre><code>cp /srv/data/matching/pilot/runs/2026-09-01T12-00-00/result.json tests/matching/fixtures/pilot_result.json</code></pre></div></details>
+  <details><summary><span class="chip">#2</span> <span data-m="label">Errors and typed provenance</span></summary>
+    <div data-m="verbatim"><p>Add the shared error types and replace free-form provenance dictionaries with typed records.</p></div></details>
+  <details><summary><span class="chip">#3</span> <span data-m="label">Result contract and backend registry</span></summary>
+    <div data-m="verbatim"><p>One result shape with declared score kinds.</p></div></details>
+  <details><summary><span class="chip">#4</span> <span data-m="label">One runner replaces both CLI runners</span></summary>
+    <div data-m="verbatim"><p>The runner validates every group before any folder exists.</p></div></details>
+</section>
+
+<footer class="c">rendered from <code>docs/plans/fixture.md</code> · sha 0123abcd</footer>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js"></script>
+<script>
+(async function () {
+  var tok = function (n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); };
+  try {
+    mermaid.initialize({ startOnLoad: false, theme: 'base', htmlLabels: false,
+      flowchart: { useMaxWidth: false, htmlLabels: false },
+      themeVariables: { fontFamily: 'IBM Plex Sans, system-ui, sans-serif', fontSize: '12.5px',
+        primaryColor: tok('--surface'), primaryTextColor: tok('--ink'), primaryBorderColor: tok('--muted'),
+        lineColor: tok('--muted'), textColor: tok('--ink'), edgeLabelBackground: tok('--surface'), background: tok('--surface') } });
+    var pres = document.querySelectorAll('pre.mermaid');
+    for (var i = 0; i < pres.length; i++) {
+      var pre = pres[i], box = pre.parentElement;
+      var out = await mermaid.render('fx-d' + i, pre.textContent);
+      box.innerHTML = out.svg;
+      var svg = box.querySelector('svg');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', box.closest('figure').querySelector('figcaption').textContent);
+      svg.querySelectorAll('g.node').forEach(function (g) {
+        var m = g.id.match(/-flowchart-(.+)-\d+$/); if (!m) return;
+        var pop = document.getElementById('p-n-' + m[1]); if (!pop) return;
+        var show = function () { if (!pop.matches(':popover-open')) pop.showPopover(); };
+        g.setAttribute('data-info', pop.id); g.setAttribute('role', 'button'); g.setAttribute('tabindex', '0');
+        g.style.cursor = 'pointer';
+        g.addEventListener('click', show);
+        g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(); } });
+      });
+    }
+  } catch (e) { /* the <pre> source stays visible */ }
+  window.__planReady = true;
+})();
+</script>

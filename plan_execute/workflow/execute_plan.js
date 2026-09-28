@@ -1,0 +1,434 @@
+export const meta = {
+  name: 'execute-plan',
+  description: 'Run an approved plan task by task: implement, review, fix, record; then review the whole branch',
+  whenToUse: 'After prepare_run.py wrote run.json for a plan the user approved',
+  phases: [
+    { title: 'Tasks', detail: 'each task in plan order: implement, review, fix rounds, record' },
+    { title: 'Final review', detail: 'whole-branch review from the run base, one fix round' },
+  ],
+}
+
+// args = run.json + { skill_dir, max_fix_rounds (default 2), done: [task numbers already done] }
+// Optional: python (default 'python3'), codex_model (passed to codex_review.py --model).
+// Optional efforts, each one of 'low', 'medium', 'high', 'xhigh', 'max' (unset = the agent default):
+// executor_effort (implementers and fixers), review_effort (task reviews), final_review_effort (the
+// whole-branch review). A review effort goes to the Claude reviewer and to Codex (`--effort`; Codex's
+// top tier is 'xhigh', so 'max' becomes 'xhigh'); the Codex relay agent itself stays at 'low'.
+// run.json's `attempt` (1 + the run's stops so far) keeps review files of earlier attempts.
+
+const A = args || {}
+for (const k of ['skill_dir', 'run_dir', 'repo', 'branch', 'plan', 'base', 'reviewer', 'tasks', 'test_command']) {
+  if (A[k] === undefined || A[k] === null || A[k] === '') {
+    throw new Error('execute-plan: args.' + k + ' is missing; pass the run.json object plus skill_dir')
+  }
+}
+if (!Array.isArray(A.tasks) || A.tasks.length === 0) {
+  throw new Error('execute-plan: args.tasks is empty')
+}
+
+const SEV = ['critical', 'high', 'medium', 'low']
+const VERDICTS = ['approve', 'needs-attention']
+const PY = A.python || 'python3'
+const MAX_FIX = Number.isInteger(A.max_fix_rounds) && A.max_fix_rounds >= 0 ? A.max_fix_rounds : 2
+const DONE = new Set((A.done || []).map(Number))
+const CODEX_FIRST = A.reviewer === 'codex'
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+function effortArg(name) {
+  const v = A[name]
+  if (v === undefined || v === null) return null
+  if (!EFFORTS.includes(v)) throw new Error('execute-plan: args.' + name + ' must be one of ' + EFFORTS.join(', '))
+  return v
+}
+const EXEC_EFFORT = effortArg('executor_effort')
+const REVIEW_EFFORT = effortArg('review_effort')
+const FINAL_REVIEW_EFFORT = effortArg('final_review_effort')
+const withEffort = (opts, e) => (e ? { ...opts, effort: e } : opts)
+const codexEffort = (e) => (e === 'max' ? 'xhigh' : e)
+const CODEX_TIMEOUT = 540 // seconds; codex_review.py gives up before the Bash tool's 600 s cap
+const ATTEMPT = Number.isInteger(A.attempt) && A.attempt > 1 ? A.attempt : 1
+const TAG = ATTEMPT > 1 ? '-a' + ATTEMPT : ''
+const strip = (s) => String(s).replace(/\/+$/, '')
+const SKILL = strip(A.skill_dir)
+const RUN = strip(A.run_dir)
+const REVIEWS = RUN + '/reviews'
+const CONTEXT = RUN + '/briefs/context.md'
+const BY_N = new Map(A.tasks.map((t) => [t.n, t]))
+
+const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'"
+const code = (s) => '`' + s + '`'
+const PROGRESS = PY + ' ' + q(SKILL + '/scripts/progress.py') + ' ' + q(RUN) + ' add'
+const CODEX = PY + ' ' + q(SKILL + '/scripts/codex_review.py')
+const TEST_LINE = 'Test command (from the plan): ' + code(A.test_command) + ', run from ' + A.repo + '.'
+const CONTEXT_LINE = 'The plan context (its Goal, Global Constraints and task list; the constraints bind ' +
+  'every task, a failure they list as pre-existing is not yours to fix, and the other tasks deliver the ' +
+  'rest of the Goal): ' + CONTEXT
+
+const RULES = [
+  'Work only in ' + A.repo + ' on branch ' + A.branch + '. Use absolute paths; run git as `git -C ' + A.repo + ' ...`.',
+  'Never merge, push, rebase, reset, stash, or check out or change any other branch.',
+  'Stage files by path only: never `git add -A`, `git add .` or `git commit -a`; never stage images or secrets.',
+  'Do not start subagents; do all the work yourself.',
+].map((r) => '- ' + r).join('\n')
+
+const IMPL_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', enum: ['DONE', 'DONE_WITH_CONCERNS', 'BLOCKED'] },
+    base: { type: 'string', description: 'full sha of the task base the start command printed' },
+    head: { type: 'string', description: 'full sha of HEAD after your last commit' },
+    commits: { type: 'array', items: { type: 'string' }, description: '"<short sha> <subject>" each' },
+    tests: { type: 'string', description: 'the test command you ran and its result line' },
+    deviations: { type: 'array', items: { type: 'string' }, description: '"<what> · reason: <why>" each' },
+    concerns: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['status', 'base', 'head', 'commits', 'tests', 'deviations', 'concerns'],
+}
+
+const COUNTS = {
+  type: 'object',
+  properties: {
+    critical: { type: 'integer', minimum: 0 },
+    high: { type: 'integer', minimum: 0 },
+    medium: { type: 'integer', minimum: 0 },
+    low: { type: 'integer', minimum: 0 },
+  },
+  required: SEV,
+}
+
+const CODEX_SCHEMA = {
+  type: 'object',
+  properties: {
+    codex_ok: { type: 'boolean', description: 'true only when the Codex command exited 0' },
+    verdict: { type: 'string', enum: VERDICTS },
+    counts: COUNTS,
+    path: { type: 'string', description: 'the review JSON file' },
+  },
+  required: ['codex_ok'],
+}
+
+const REVIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: VERDICTS },
+    counts: COUNTS,
+    path: { type: 'string', description: 'the review JSON file' },
+  },
+  required: ['verdict', 'counts', 'path'],
+}
+
+const FIX_SCHEMA = {
+  type: 'object',
+  properties: {
+    head: { type: 'string', description: 'full sha of HEAD after your last commit' },
+    commits: { type: 'array', items: { type: 'string' }, description: '"<short sha> <subject>" each' },
+    fixed: { type: 'array', items: { type: 'string' }, description: 'titles of the findings you fixed' },
+    declined: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { title: { type: 'string' }, reason: { type: 'string' } },
+        required: ['title', 'reason'],
+      },
+    },
+    tests: { type: 'string', description: 'the test command you ran and its result line' },
+  },
+  required: ['head', 'commits', 'fixed', 'declined', 'tests'],
+}
+
+const RECORD_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean', description: 'true when every command exited 0' },
+    output: { type: 'string', description: 'the printed lines, or the error' },
+  },
+  required: ['ok', 'output'],
+}
+
+const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{7,40}$/i.test(s.trim())
+const short = (s) => (isSha(s) ? s.trim().slice(0, 7) : null)
+const blocking = (c) => (c ? c.critical + c.high + c.medium : 0)
+const fmt = (c) => (c ? SEV.map((s) => c[s]).join('/') : '-')
+const words = (s, n) => String(s || '').split(/\s+/).filter(Boolean).slice(0, n).join(' ')
+const validReview = (r) => !!r && VERDICTS.includes(r.verdict) && !!r.counts &&
+  SEV.every((s) => Number.isInteger(r.counts[s]) && r.counts[s] >= 0)
+
+function lines(xs) {
+  return xs.filter((x) => x !== null && x !== undefined).join('\n')
+}
+
+// ------------------------------------------------------------------ prompts
+
+function implementPrompt(t) {
+  const deps = (t.depends || []).map((d) => {
+    const dt = BY_N.get(d)
+    return dt ? '- Task ' + d + ': ' + dt.report : '- Task ' + d
+  })
+  return lines([
+    'You are implementing Task ' + t.n + ' ("' + t.title + '") of the plan ' + A.plan + '.',
+    '',
+    '1. Record the start: ' + code(PROGRESS + ' --task ' + t.n + ' --state running --base-from ' + q(A.repo) +
+      ' --note ' + q('implementing')),
+    "   It prints `... · base <sha>`: that sha is this task's base (it stays the same when the task runs again).",
+    '2. Read ' + SKILL + '/prompts/implementer.md and follow it.',
+    '3. ' + CONTEXT_LINE,
+    '4. Your brief (the task text): ' + t.brief,
+    '5. ' + TEST_LINE,
+    '6. Write your report to ' + t.report + ' in the format implementer.md gives.',
+    deps.length ? '\nReports of the tasks this one depends on (their deviations bind you):\n' + deps.join('\n') : null,
+    '',
+    'Rules:',
+    RULES,
+    '',
+    'Return: status, base, head, commits, tests, deviations, concerns (as in your report).',
+  ])
+}
+
+function reviewBits(scope, k, base, head) {
+  const isTask = scope.kind === 'task'
+  const t = scope.task
+  const out = isTask ? REVIEWS + '/task-' + t.n + TAG + '-r' + k + '.json' : REVIEWS + '/final' + TAG + '-r' + k + '.json'
+  const declined = isTask ? REVIEWS + '/task-' + t.n + '-declined.md' : REVIEWS + '/final-declined.md'
+  const sha = short(head)
+  const record = isTask
+    ? PROGRESS + ' --task ' + t.n + ' --state review --findings-json ' + q(out) + ' --round ' + (k - 1) +
+      (sha ? ' --commit ' + sha : '') + ' --note ' + q('review ' + k)
+    : PROGRESS + ' --run --state final_review --findings-json ' + q(out) + ' --note ' + q('final review ' + k)
+  const what = isTask
+    ? 'Task ' + t.n + ' ("' + t.title + '"): the commits since ' + base + ' against the brief ' + t.brief
+    : 'the whole branch: the commits since ' + base + ' against the plan ' + A.plan
+  const effort = isTask ? REVIEW_EFFORT : FINAL_REVIEW_EFFORT
+  return { isTask, t, out, declined, record, what, effort }
+}
+
+function codexPrompt(scope, k, base, head) {
+  const b = reviewBits(scope, k, base, head)
+  const cmd = CODEX + ' --repo ' + q(A.repo) + ' --base ' + q(base) + ' --out ' + q(b.out) +
+    (b.isTask ? ' --brief ' + q(b.t.brief) + ' --context ' + q(CONTEXT) : ' --plan ' + q(A.plan)) +
+    ' --declined ' + q(b.declined) + (A.codex_model ? ' --model ' + q(A.codex_model) : '') +
+    (b.effort ? ' --effort ' + q(codexEffort(b.effort)) : '') +
+    ' --timeout ' + CODEX_TIMEOUT
+  return lines([
+    'Codex review ' + k + ' of ' + b.what + ', in ' + A.repo + '.',
+    '',
+    '1. Run with the Bash tool in the foreground, timeout 600000 ms:',
+    '   ' + code(cmd),
+    '2. Exit 0: it printed `verdict · N findings (c/h/m/l)` and wrote ' + b.out + '. Record it: ' + code(b.record),
+    '   Return codex_ok = true, the verdict, counts {critical, high, medium, low} as printed, and path = ' + b.out + '.',
+    '3. Exit 1 or 2: run it once more. Exit 3, a second failure, or the call cut off by the tool timeout:',
+    '   Codex gave no review. Record nothing and return codex_ok = false.',
+    '',
+    'Do not review the code yourself. Change no file and make no commit.',
+  ])
+}
+
+function claudePrompt(scope, k, base, head) {
+  const b = reviewBits(scope, k, base, head)
+  const spec = b.isTask
+    ? 'the brief ' + b.t.brief + ', under the plan context ' + CONTEXT +
+      ' (its Goal and Global Constraints bind every task)'
+    : 'the plan ' + A.plan + ' (its Goal, Global Constraints and Review Focus; each task section for the code it touches)'
+  return lines([
+    'Review ' + k + ' of ' + b.what + ', in ' + A.repo + '.',
+    '',
+    '1. Read ' + SKILL + '/prompts/reviewer.md and follow it.',
+    '2. The specification: ' + spec + '.',
+    '3. Base: ' + base + '. Declined findings with reasons: ' + b.declined + ' (if it exists).',
+    '4. ' + TEST_LINE,
+    '5. Write the review JSON to ' + b.out + '.',
+    '6. Record it: ' + code(b.record),
+    '',
+    'Change no file in the repository and make no commit; write only the review JSON.',
+    'Return: verdict and counts {critical, high, medium, low} as in ' + b.out + ', and path = ' + b.out + '.',
+  ])
+}
+
+function fixPrompt(scope, round, reviewPath, base) {
+  const isTask = scope.kind === 'task'
+  const t = scope.task
+  const declined = isTask ? REVIEWS + '/task-' + t.n + '-declined.md' : REVIEWS + '/final-declined.md'
+  const report = isTask ? t.report : RUN + '/reports/final.md'
+  const spec = isTask
+    ? 'The task text (the brief): ' + t.brief + '. ' + CONTEXT_LINE + '. The implementer\'s report: ' + t.report + '.'
+    : 'The plan: ' + A.plan + ' (Goal, Global Constraints, Review Focus, and the task a finding touches; ' +
+      'task reports are in ' + RUN + '/reports/).'
+  return lines([
+    'Fix round ' + round + ' for ' + (isTask ? 'Task ' + t.n + ' ("' + t.title + '")' : 'the final whole-branch review') +
+      ' of the plan ' + A.plan + '.',
+    '',
+    isTask
+      ? '1. Record the start: ' + code(PROGRESS + ' --task ' + t.n + ' --state fixing --round ' + round + ' --note ' + q('fix round ' + round))
+      : '1. Nothing to record for this round.',
+    '2. Read ' + SKILL + '/prompts/fixer.md and follow it.',
+    '3. Findings to address: ' + reviewPath,
+    '4. ' + spec + ' The changes under review: ' + code('git -C ' + A.repo + ' diff ' + base + '..HEAD') + '.',
+    '5. ' + TEST_LINE,
+    '6. Append a `## Fix round ' + round + '` section to ' + report + ' and one entry per declined finding to ' + declined + '.',
+    '',
+    'Rules:',
+    RULES,
+    '',
+    'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests.',
+  ])
+}
+
+function recordPrompt(cmds) {
+  return lines([
+    'Run exactly these commands with the Bash tool, in order, and nothing else:',
+    ...cmds.map((c, i) => (i + 1) + '. ' + code(c)),
+    '',
+    'Return ok = true when every command exited 0, and output = their printed lines (or the error).',
+  ])
+}
+
+// ------------------------------------------------------------------ steps
+
+async function record(cmds, label, ph) {
+  const opts = { label, phase: ph, schema: RECORD_SCHEMA, effort: 'low' }
+  let r = await agent(recordPrompt(cmds), opts)
+  if (!r) r = await agent(recordPrompt(cmds), { ...opts, label: label + ' (retry)' })
+  if (!r || !r.ok) log(label + ': progress not recorded (' + (r ? words(r.output, 20) : 'no result') + ')')
+  return r
+}
+
+// Codex (a low-effort relay) first when it is the reviewer; the Claude reviewer, at the default
+// effort, when Codex gives no review or is not the reviewer. null = no review after one retry.
+async function runReview(scope, k, base, head, ph, label) {
+  const out = reviewBits(scope, k, base, head).out
+  let name = label
+  if (CODEX_FIRST) {
+    const cx = await agent(codexPrompt(scope, k, base, head), { label, phase: ph, schema: CODEX_SCHEMA, effort: 'low' })
+    if (cx && cx.codex_ok === true && validReview(cx)) {
+      return { verdict: cx.verdict, counts: cx.counts, path: out, reviewer: 'codex' }
+    }
+    log(label + ': Codex gave no review; the Claude reviewer takes over')
+    name = label + ' (claude)'
+  }
+  const opts = withEffort({ label: name, phase: ph, schema: REVIEW_SCHEMA }, reviewBits(scope, k, base, head).effort)
+  let rv = await agent(claudePrompt(scope, k, base, head), opts)
+  if (!validReview(rv)) rv = await agent(claudePrompt(scope, k, base, head), { ...opts, label: name + ' (retry)' })
+  return validReview(rv) ? { verdict: rv.verdict, counts: rv.counts, path: out, reviewer: 'claude' } : null
+}
+
+function outcome(rv) {
+  if (!rv) return { state: 'failed', note: 'no review result' }
+  const c = rv.counts
+  const open = SEV.filter((s) => c[s] > 0).map((s) => c[s] + ' ' + s).join(', ')
+  if (rv.verdict === 'approve') return { state: 'done', note: open ? 'approve · open: ' + open : 'approve' }
+  if (c.critical + c.high > 0) return { state: 'failed', note: 'open: ' + open }
+  if (c.medium > 0) return { state: 'done', note: 'open: ' + c.medium + ' medium' }
+  return { state: 'done', note: c.low > 0 ? 'open: ' + c.low + ' low' : 'no findings left' }
+}
+
+// ------------------------------------------------------------------ tasks
+
+phase('Tasks')
+const results = []
+let stoppedAt = null
+let lastHead = null
+
+for (const t of A.tasks) {
+  if (DONE.has(t.n)) {
+    results.push({ n: t.n, state: 'done', commits: [], verdict: null, counts: null, rounds: 0, earlier: true })
+    continue
+  }
+  const late = (t.depends || []).filter((d) => !DONE.has(d) && !results.some((r) => r.n === d && r.state === 'done'))
+  if (late.length) log('Task ' + t.n + ' depends on Task ' + late.join(', Task ') + ', which is not done')
+
+  const impl = await agent(implementPrompt(t), withEffort({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }, EXEC_EFFORT))
+  if (!impl || impl.status === 'BLOCKED') {
+    const why = impl ? words((impl.concerns || [])[0] || (impl.deviations || [])[0] || 'see report', 10) : 'implementer returned no result'
+    await record([
+      PROGRESS + ' --task ' + t.n + ' --state blocked --note ' + q(why),
+      PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' blocked'),
+    ], 'Task ' + t.n + ' · record', 'Tasks')
+    results.push({ n: t.n, state: 'blocked', commits: impl ? impl.commits : [], verdict: null, counts: null, rounds: 0, note: why })
+    stoppedAt = t.n
+    log('Task ' + t.n + ' blocked: ' + why + ' · run stopped')
+    break
+  }
+
+  const base = isSha(impl.base) ? impl.base.trim() : (lastHead || A.base)
+  let head = isSha(impl.head) ? impl.head.trim() : base
+  const commits = [...(impl.commits || [])]
+  let round = 0
+  let failNote = null
+  let rv = await runReview({ kind: 'task', task: t }, 1, base, head, 'Tasks', 'Task ' + t.n + ' · review 1')
+
+  while (rv && rv.verdict === 'needs-attention' && blocking(rv.counts) > 0 && round < MAX_FIX) {
+    round += 1
+    const fx = await agent(fixPrompt({ kind: 'task', task: t }, round, rv.path, base), withEffort({
+      label: 'Task ' + t.n + ' · fix ' + round, phase: 'Tasks', schema: FIX_SCHEMA,
+    }, EXEC_EFFORT))
+    if (!fx) {
+      // The fixer may have committed before it failed: nothing after the last review is trusted.
+      failNote = 'fixer gave no result in round ' + round
+      break
+    }
+    if (isSha(fx.head)) head = fx.head.trim()
+    commits.push(...(fx.commits || []))
+    const next = await runReview({ kind: 'task', task: t }, round + 1, base, head, 'Tasks', 'Task ' + t.n + ' · review ' + (round + 1))
+    if (!next) {
+      failNote = 'no review result after fix round ' + round
+      rv = null
+      break
+    }
+    rv = next
+  }
+
+  const end = failNote ? { state: 'failed', note: failNote } : outcome(rv)
+  const sha = short(head)
+  const cmds = [
+    PROGRESS + ' --task ' + t.n + ' --state ' + end.state + (sha ? ' --commit ' + sha : '') +
+      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(end.note),
+  ]
+  if (end.state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
+  await record(cmds, 'Task ' + t.n + ' · record', 'Tasks')
+  results.push({
+    n: t.n, state: end.state, commits, verdict: rv ? rv.verdict : null, counts: rv ? rv.counts : null,
+    rounds: round, note: end.note,
+  })
+  lastHead = head
+  log('Task ' + t.n + ' ' + end.state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
+    ' · ' + round + ' fix round' + (round === 1 ? '' : 's') + (failNote ? ' · ' + failNote : ''))
+  if (end.state === 'failed') {
+    stoppedAt = t.n
+    log('Run stopped at Task ' + t.n)
+    break
+  }
+}
+
+if (stoppedAt !== null) {
+  return { tasks: results, final: null, stopped_at: stoppedAt }
+}
+
+// ------------------------------------------------------------------ final review
+
+phase('Final review')
+const FINAL = { kind: 'final' }
+let head = lastHead || A.base
+let finalRv = await runReview(FINAL, 1, A.base, head, 'Final review', 'Final review 1')
+let finalRounds = 0
+let stale = null
+if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts) > 0) {
+  finalRounds = 1
+  const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
+  if (fx) {
+    if (isSha(fx.head)) head = fx.head.trim()
+    const again = await runReview(FINAL, 2, A.base, head, 'Final review', 'Final review 2')
+    if (again) finalRv = again
+    else stale = 'counts from before the fix; the re-review gave no result'
+  } else {
+    stale = 'counts from before the fix; the fixer gave no result'
+  }
+  if (stale) log('Final review: ' + stale)
+}
+
+const finalNote = finalRv
+  ? 'final: ' + finalRv.verdict + ' · open ' + fmt(finalRv.counts) + (stale ? ' · before the fix' : '')
+  : 'final review gave no result'
+await record([PROGRESS + ' --run --state run_done --note ' + q(finalNote)], 'Run · record', 'Final review')
+log(finalNote)
+
+const final = finalRv ? { verdict: finalRv.verdict, counts: finalRv.counts, rounds: finalRounds } : null
+if (final && stale) final.note = stale
+return { tasks: results, final, stopped_at: null }

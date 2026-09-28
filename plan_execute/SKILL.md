@@ -1,0 +1,178 @@
+---
+name: plan_execute
+description: Use when the user approves a plan page that plan_artifact handed off, or asks to run, execute or implement a named plan file. Runs the plan task by task in an isolated branch - Claude implements each task test-first, Codex reviews every task (a Claude reviewer when Codex is unavailable), fix rounds address findings, the plan page shows live progress - then a whole-branch review, a retro with lessons for future plans, and a merge / PR / keep choice.
+---
+
+# Plan execute
+
+Run an approved plan: one Workflow drives every task through implement → review → fix →
+record, in plan order, while you keep the plan page current and report to the user. The plan
+`.md` is the specification; its design is settled. The plan comes from the plan_artifact skill.
+
+## Paths and scripts
+
+- `SKILL` = the folder containing this SKILL.md. `PA` = the sibling `plan_artifact` folder
+  (normally both under `~/.claude/skills/`). Write absolute paths into commands; no shell
+  variables.
+- `REPO` = the root of the git checkout the plan changes (the worktree, after step 1).
+  `<plans>` = the folder that holds the plan.
+- `PLAN` = the plan's absolute path. `PLAN_URL` = its page: the `**View:**` line of the plan
+  header (else ask). `PAGE`, `SIDE` = the rendered page and sidecar in the session scratchpad
+  (`<scratchpad>/<plan-stem>.html` and `.json`).
+- Needs: python3 ≥ 3.9, git, the plan_artifact skill beside this one, and the Workflow,
+  Monitor, Artifact and EnterWorktree tools; optionally the Codex plugin (`openai-codex`, which
+  runs on node ≥ 18).
+
+| Script | Does |
+|---|---|
+| `scripts/prepare_run.py PLAN [--repo R] [--base SHA] [--carry-over] [--json]` | lint (files at the run's base), run folder, briefs, run.json; exit 1 lint / no test command / bad input, 2 run folder does not match |
+| `scripts/progress.py RUN_DIR add\|show\|done\|summary --json` | the run's progress.jsonl |
+| `scripts/codex_review.py --check` / `--repo … --base … --out … --brief\|--plan …` | Codex review → JSON; exit 3 = no result |
+| `workflow/execute_plan.js` | the Workflow script (its text is passed as `script`): tasks, reviews, fix rounds, final review |
+
+Run files live in `RUN_DIR = <git common dir>/plan_runs/<plan-stem>/`: `run.json`,
+`progress.jsonl`, `briefs/task-N.md`, `briefs/context.md` (the plan's Goal, Global
+Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final fix round),
+`reviews/`.
+
+## Main loop
+
+1. **Isolation.** Check `git -C REPO branch --show-current` and
+   `git -C REPO rev-parse --path-format=absolute --git-dir --git-common-dir` (two different
+   lines = a linked worktree).
+   - In a linked worktree on a feature branch: use it.
+   - Otherwise ask once: new worktree (recommended) or in place? For a worktree, create it from
+     HEAD so it has the local commits the plan builds on:
+     `git -C REPO worktree add -b <branch> REPO/.claude/worktrees/<name> HEAD`, then
+     EnterWorktree with that `path`. Uncommitted changes stay behind: if
+     `git -C REPO status --short` lists any the plan needs, ask the user to commit them first.
+   - Never run on `main` / `master` without the user's consent.
+   Pass PLAN by absolute path: a git-ignored plans folder is not in a new worktree.
+
+2. **Prepare.** `python3 SKILL/scripts/prepare_run.py PLAN --repo REPO --json`
+   - stdout = run.json; stderr = the run folder, a summary line, done tasks, warnings.
+   - Exit 1: lint errors, no ``- Test command: `…` `` line, or bad input: show them; fix the
+     plan with plan_artifact, then retry.
+   - Exit 2 names the mismatch:
+     - `the plan changed`: ask the user: restore the plan, or continue with `--carry-over`
+       (Stop rules).
+     - `this run belongs to … on branch …`: run it from that worktree (the `--repo` it names).
+     - `this run started from base …`: leave out `--base`.
+   - Exit 1 `N uncommitted paths in REPO`: every review would report them as a high finding
+     and fail each task, so the run refuses to start or resume. Show the list (task files are
+     named) and ask the user to commit them or set them aside, or use a worktree (step 1).
+   - `reviewer: claude` means Codex is not ready; say so in one line (`/codex:setup` fixes it;
+     every prepare checks again).
+
+3. **Watch progress.** Arm a Monitor (timeout_ms 1800000, description `plan run <stem>`):
+   ```
+   tail -n 0 -F RUN_DIR/progress.jsonl | grep -E --line-buffered '"state":"(done|failed|blocked|run_done|run_stopped)"'
+   ```
+   On each event:
+   - `python3 PA/scripts/render_plan.py PLAN --progress RUN_DIR/progress.jsonl --out PAGE --json SIDE --repo-root REPO --base BASE`
+     (BASE = run.json `base`).
+   - Republish PAGE to PLAN_URL with the Artifact tool (in a new session, `read` PLAN_URL once
+     first).
+   - Post one status line, e.g. `Task 4 done · approve · 4 of 13 done`.
+   - When the Monitor expires before `run_done` / `run_stopped`, re-arm it and run
+     `python3 SKILL/scripts/progress.py RUN_DIR show` to catch up.
+
+4. **Launch the Workflow.** Read `SKILL/workflow/execute_plan.js` and pass its full text as
+   `script` (a `scriptPath` outside the working directory is refused):
+   `Workflow({script: <that text>, args: {...run.json, skill_dir: "SKILL", max_fix_rounds: 2, done: [...]}})`
+   - `args` is a JSON object, not a string. `done` = the output of
+     `python3 SKILL/scripts/progress.py RUN_DIR done` as numbers (`[]` on a first run).
+     run.json's `attempt` keeps the review files of earlier attempts; pass it through.
+   - Optional args: `codex_model` (passed to Codex as `--model`), `python` (default `python3`).
+   - Optional efforts (`low` … `max`; unset = the agent default): `executor_effort`
+     (implementers, fixers), `review_effort` (task reviews), `final_review_effort` (whole-branch
+     review). A review effort reaches both the Claude reviewer and Codex (`--effort`; `max` →
+     `xhigh`, Codex's top tier). Codex needs a companion whose review command takes `--effort`,
+     or a `~/.codex/config.toml` that already sets that effort; otherwise that review falls back
+     to the Claude reviewer at the same effort.
+   - The result names the saved script path and the run id: edit run.json,
+     `"workflow_script": null` → that path, `"workflow_run_id": null` → the id.
+   - **Resume.** Interrupted in this session:
+     `Workflow({scriptPath: <workflow_script>, resumeFromRunId: <workflow_run_id>, args})` with
+     the same args. In a new session: run step 2 again (it keeps run.json and reports the done
+     tasks), then launch fresh with `script` and `done` filled in.
+
+5. **Report.** When the Workflow returns `{tasks, final, stopped_at}`:
+   - one line per task: state, commits, verdict, `c/h/m/l`, fix rounds;
+   - the final verdict, or where and why the run stopped (the task's report and last review);
+   - every open finding: severity, title, `file:line`.
+   Details: `references/review.md`.
+
+6. **Retro.** Read `references/retro.md`. Write `<plans>/<plan-stem>.retro.md` (per task: state,
+   commits, fix rounds, findings fixed / declined / left open, deviations from the reports,
+   `plan:` findings). Distil at most 5 general rules into `PA/lessons.md` as
+   `- YYYY-MM-DD · <rule> · <plan-stem>`, skipping duplicates; keep it at 40 rules or fewer by
+   merging rules that say the same thing.
+
+7. **Finish.** Run the test command (run.json `test_command`) on the final tree and report its
+   result line. Find the main checkout `MAIN` (the first `worktree` line of
+   `git -C REPO worktree list --porcelain`) and its branch `TARGET`
+   (`git -C MAIN branch --show-current`). Offer exactly these three choices and wait:
+   **merge locally** (into TARGET) · **push and open a PR** · **keep the branch**.
+   If the tests failed, say so and recommend keeping the branch; the user still chooses.
+   - merge locally: only when `git -C MAIN status --porcelain --untracked-files=no` prints
+     nothing and TARGET is not the run's branch; otherwise ask. Untracked files do not block
+     it. `git -C MAIN merge <branch>`; on a conflict, `git -C MAIN merge --abort`, list the
+     conflicting files and stop; when git refuses because the merge would overwrite untracked
+     files, list them and stop. After a clean merge, run the test command in MAIN, then offer
+     to remove the worktree.
+   - push and open a PR: push the branch, open the PR with the per-task summary and the retro
+     path in the body.
+   - keep the branch: leave branch and worktree; print both paths.
+   Never merge or push without that choice.
+
+## What the Workflow does
+
+For each task in plan order not in `done`:
+1. **Implement** (`prompts/implementer.md`): records `running` with the task's base (the same
+   on every attempt), reads the plan context and the brief, writes the brief's tests first,
+   implements, runs the test command, commits the task's files by path, writes
+   `reports/task-N.md`. BLOCKED → `blocked`, `run_stopped`, stop.
+2. **Review** the commits since the task base: a low-effort agent runs `codex_review.py …
+   --brief --context` into `reviews/task-N-r<k>.json` (`task-N-a<attempt>-r<k>.json` from
+   attempt 2). When Codex gives no review, or the reviewer is `claude`, a separate Claude
+   reviewer at the default effort follows `prompts/reviewer.md`. Records `review`. Both check
+   one rubric: spec and exact values, listed tests and whether they would catch a wrong
+   implementation, callers, named inputs, scope, written conventions, quality and docs with a
+   concrete cost; uncommitted changes at review are a high finding.
+3. **Fix** (`prompts/fixer.md`) while `needs-attention` with critical + high + medium > 0 and
+   rounds < `max_fix_rounds`; the fixer may decline a finding with a reason citing the task text
+   or code (`reviews/task-N-declined.md`, passed to every review). Records `fixing`.
+4. **Record** `done` (approve, only low left, or only medium left with note `open: N medium`) or
+   `failed` (critical / high left, no review result, or a fixer with no result; the run stops).
+
+Then a **final review** of the whole branch (`--plan`, from `base`), one fix round if it needs
+attention, and `run_done`. Agents never merge, push or touch other branches; implementers never
+start subagents and never stage images or secrets.
+
+## Stop rules
+
+| event | what happens | what you do |
+|---|---|---|
+| task `blocked` | run stops | show the report's Concerns; ask the user; resume after the fix |
+| task `failed` | run stops | show the open findings; the user fixes the code, overrules, or edits the plan |
+| plan edited mid-run | prepare_run exits 2 | ask: restore the plan, or continue with `--carry-over` |
+| Codex unavailable | Claude reviewer takes over | say so once |
+
+After the user resolves a stop: re-run step 2 and launch with `done` filled in; the stopped task
+runs again from its recorded base and its report.
+- **Overrule** a finding: append `- <title> (<severity>, <file>:<line>) · reason: overruled by
+  user` to `RUN_DIR/reviews/task-N-declined.md` and `RUN_DIR/reviews/final-declined.md`, then
+  `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "overruled by user"`.
+- **Plan edited:** `python3 SKILL/scripts/prepare_run.py PLAN --repo REPO --carry-over --json`
+  moves the old run folder to `plan_runs/<plan-stem>.<old sha8>/` and starts a new run from the
+  old base. `carried over:` lists the done tasks that stay done (brief, commit and dependencies
+  unchanged); `runs again:` the rest. Re-render and republish the page, then launch.
+
+## References
+
+- `references/review.md`: when a review result looks wrong, to explain an end state, or to
+  rerun a review by hand.
+- `references/retro.md`: at step 6.
+- `prompts/implementer.md`, `prompts/fixer.md`, `prompts/reviewer.md`: read by the Workflow's
+  agents; read them yourself only to change how agents work.

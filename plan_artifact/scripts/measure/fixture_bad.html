@@ -1,0 +1,74 @@
+<title>Fixture bad</title>
+<style>
+/* measure_page fixture: violates every check at least once (see comments) */
+body{background:#ffffff;color:#222;font:15px/1.5 system-ui,sans-serif;margin:0}
+.wrap{padding:16px}
+h1{font-size:40px;margin:0}                 /* type sizes: 40 */
+h2{font-size:30px;margin:16px 0 4px}        /* type sizes: 30 */
+.small{font-size:11px}                      /* type sizes: 11 */
+.tiny{font-size:13px}                       /* type sizes: 13 */
+.faint{color:#bbbbbb}                       /* contrast */
+.spin{display:inline-block;animation:spin 1s linear infinite}   /* motion, no reduced-motion rule */
+@keyframes spin{to{transform:rotate(360deg)}}
+button{transition:background-color .5s}      /* transition > 120 ms */
+.stripe{height:260px}                        /* saturated area, 5 hue families */
+.tiles{display:flex;gap:8px}
+.wide{width:2000px;height:24px;background:#ddd}   /* page scrolls sideways */
+</style>
+<div class="wrap">
+  <h1 data-m="headline">This headline is much too long because it keeps on going and going</h1>
+  <div class="tiles" data-m="tiles">
+    <div data-m="tile">4 tasks</div><div data-m="tile">6 files</div><div data-m="tile">3 tests</div>
+  </div>
+  <p>This paragraph deliberately runs past the twenty-five word block limit so that the blocks check has an offender to report, and it keeps adding clauses until it is clearly a paragraph of prose.</p>
+  <p>🚀 launch day <span class="spin">*</span></p>
+  <p class="faint">faint grey text that fails contrast on white</p>
+  <p class="small">eleven pixel caption</p> <p class="tiny">thirteen pixel caption</p>
+  <p><button popovertarget="p-a">info</button> <button popovertarget="p-missing">broken</button></p>
+  <div id="p-a" popover>Short one. Two here. Three now. Four too.</div>
+  <div class="wide">wide</div>
+  <img src="https://example.com/measure-fixture-pixel.png" alt="" width="1" height="1">
+  <div class="stripe" style="background:#e53935"></div>
+  <div class="stripe" style="background:#fdd835"></div>
+  <div class="stripe" style="background:#43a047"></div>
+  <div class="stripe" style="background:#1e88e5"></div>
+  <div class="stripe" style="background:#8e24aa"></div>
+  <h2 data-m="title">This section title also runs far past the eight word limit set</h2>
+  <p><span data-m="label">this label keeps going well past ten words so the limit check must fail it</span></p>
+  <p><span data-m="bc-old">the old behavior is described here in nine words</span> → <span data-m="bc-new">new side</span></p>
+  <ol data-m="phases"><li>only phase, below the fold</li></ol>
+  <section id="architecture">   <!-- no data-kind: fallback scope = every diagram outside a workflow section -->
+  <figure data-m="diagram"><figcaption data-m="title">diagram</figcaption>
+    <div><pre class="mermaid">flowchart LR
+  a["this node label has far too many words"] -->|this edge label runs six words| b["b"]
+  b -->|calls| c["c"]
+</pre></div></figure>
+  <div id="p-n-a" popover>Node a.</div>
+  </section>
+  <section id="workflow">   <!-- nodes without ⓘ here are NOT offenders -->
+  <figure data-m="diagram"><figcaption data-m="title">workflow</figcaption>
+    <div><pre class="mermaid">flowchart LR
+  w1["x"] -->|runs| w2["y"]
+</pre></div></figure>
+  </section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js"></script>
+<script>
+// window.__planReady is never set: page_ready must fail
+console.error('fixture: deliberate console error');
+setTimeout(function () { throw new Error('fixture: deliberate exception'); }, 0);
+(async function () {
+  mermaid.initialize({ startOnLoad: false, theme: 'default', htmlLabels: false, flowchart: { useMaxWidth: false, htmlLabels: false } });
+  var pres = document.querySelectorAll('pre.mermaid');
+  for (var i = 0; i < pres.length; i++) {
+    var box = pres[i].parentElement;
+    box.innerHTML = (await mermaid.render('bad-d' + i, pres[i].textContent)).svg;
+  }
+  document.querySelector('#architecture').querySelectorAll('g.node').forEach(function (g) {
+    var m = g.id.match(/-flowchart-(.+)-\d+$/); if (!m) return;
+    if (m[1] === 'a') { g.setAttribute('data-info', 'p-n-a'); g.addEventListener('click', function () { document.getElementById('p-n-a').showPopover(); }); }
+    if (m[1] === 'b') g.setAttribute('data-info', 'p-missing-node');   // popover does not exist
+    // node c: no data-info at all
+  });
+})();
+</script>
