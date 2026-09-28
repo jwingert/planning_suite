@@ -2267,11 +2267,8 @@ def runs_root(folder: str) -> Optional[str]:
     return os.path.join(r.stdout.decode("utf-8", "surrogateescape").strip(), "plan_runs")
 
 
-def _read_in(run_dir: str, dfd: Optional[int], name: str) -> bytes:
-    """The bytes of `name` in the run folder; relative to the open folder `dfd` when there is one."""
-    if dfd is None:
-        with open(os.path.join(run_dir, name), "rb") as fh:
-            return fh.read()
+def _read_in(dfd: int, name: str) -> bytes:
+    """The bytes of `name` in the run folder open as `dfd`."""
     fd = os.open(name, os.O_RDONLY, dir_fd=dfd)
     with os.fdopen(fd, "rb") as fh:
         return fh.read()
@@ -2289,34 +2286,41 @@ def run_progress(run_dir: str) -> Optional[Progress]:
     """The run recorded in `run_dir`, over the tasks its run.json lists (else the tasks its events
     name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning).
     Both files are read through one open handle on the folder, so a carry-over that moves the folder
-    aside between the two reads cannot pair one run's events with the next run's task list.
+    aside between the two reads cannot pair one run's events with the next run's task list. When no
+    such handle can be had (no dir_fd support, or the folder will not open), neither file is read:
+    one `roadmap:` warning and None, never two reads by path that could straddle two runs.
     Parse warnings are dropped: another stage's run file is its own page's business."""
     path = os.path.join(run_dir, "progress.jsonl")
-    dfd: Optional[int] = None
-    if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
-        try:
-            dfd = os.open(run_dir, os.O_RDONLY | os.O_DIRECTORY)
-        except OSError:
-            dfd = None                 # absent or not listable: the path reads below decide
+    if not os.path.exists(path):
+        return None
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_DIRECTORY"):
+        print("roadmap: %s: no folder handle on this platform; run not read" % run_dir, file=sys.stderr)
+        return None
+    try:                               # O_PATH needs only search permission on the folder
+        dfd = os.open(run_dir, getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY)
+    except (FileNotFoundError, NotADirectoryError):
+        return None                    # carried aside since the check: no run folder now
+    except OSError as e:
+        print("roadmap: %s: %s" % (run_dir, e.strerror or e), file=sys.stderr)
+        return None
     try:
-        if not (os.path.exists(path) if dfd is None else _exists_in(dfd, "progress.jsonl")):
+        if not _exists_in(dfd, "progress.jsonl"):
             return None
         try:
-            text = _read_in(run_dir, dfd, "progress.jsonl").decode("utf-8", "replace")
+            text = _read_in(dfd, "progress.jsonl").decode("utf-8", "replace")
         except OSError as e:
             print("roadmap: %s: %s" % (path, e.strerror or e), file=sys.stderr)
             return None
         events, _ = parse_progress(text)
         task_ns: Optional[List[int]] = None
         try:
-            run = json.loads(_read_in(run_dir, dfd, "run.json").decode("utf-8", "replace"))
+            run = json.loads(_read_in(dfd, "run.json").decode("utf-8", "replace"))
             if isinstance(run, dict) and isinstance(run.get("tasks"), list):
                 task_ns = [t["n"] for t in run["tasks"] if isinstance(t, dict) and _count(t.get("n"))]
         except (OSError, ValueError):
             task_ns = None
     finally:
-        if dfd is not None:
-            os.close(dfd)
+        os.close(dfd)
     if task_ns is None:
         task_ns = list(dict.fromkeys(e["task"] for e in events if e["task"] is not None))
     return summarize_progress(events, task_ns)[0]
