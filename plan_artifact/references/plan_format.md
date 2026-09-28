@@ -371,6 +371,7 @@ error.
 | Tasks | `why-missing` `why-length` `depends-missing` `depends-unknown` `depends-order` `patches-unknown` `patches-order` `label-empty` `task-label-length` `done-missing` `done-command` `tests-missing` `tests-expectation` `interface-mismatch` `placeholder` |
 | Behavior changes | `bc-format` `bc-length` `bc-subject-length` |
 | Fences | `fence-unclosed` |
+| Roadmap | `roadmap-ambiguous` `roadmap-title` `roadmap-format` `roadmap-id` `roadmap-label-length` `roadmap-info-length` `roadmap-plan-unknown` `roadmap-duplicate` (section 12) |
 
 Each error message names the limit or the fix. Not lint: measure_page checks every visible
 text block ≤ 25 words (`blocks_le_25`).
@@ -414,3 +415,44 @@ plan_execute records it and stops when the plan changes mid-run.
   Tests list. Every file a Do step touches is listed.
 - No placeholders (section 8).
 - `python3 <skill>/scripts/task_brief.py PLAN N` for two tasks reads as a complete instruction.
+
+## 12. Roadmap file
+
+A project split into several plans keeps one roadmap: `<plans>/<project>.roadmap.md`, in the
+same folder as its plans. Every plan it names opens its page with one chip row of the
+project's stages.
+
+```text
+# widgets · roadmap
+- S1 Engine contract · done 2026-01-05
+- S2 Cache layer · plan: 2026-02-01-widget-cache
+  - Adds the read-through cache in front of the engine.
+- S3 Render hooks · plan: 2026-02-10-render-hooks
+- S4 Bulk import · next
+- S5 Export formats · later
+- S6 Remote sync · deferred
+```
+
+Line rules:
+- Title, the first non-blank line: `# <project> · roadmap`.
+- Stage: `- S<k> <label> · plan: <plan stem>`, or `· done [YYYY-MM-DD]` / `· next` /
+  `· later` / `· deferred` in place of `plan:`. `k` counts 1, 2, 3 … in file order; the label
+  is 4 words or fewer. The plan stem is a bare file name without `.md`, of a plan in the same
+  folder; a stem appears on one stage only.
+- An indented `- ` line under a stage is its ⓘ: 40 words, 3 sentences at most.
+- Any other non-blank line is a `roadmap-format` error.
+
+Discovery: only the plan's own folder is searched. The roadmap is the one `*.roadmap.md` there
+with a stage `plan: <this plan's stem>`. Two such files → `roadmap-ambiguous`; none → no strip,
+and the page and sidecar are those of a plan without a roadmap. `--lint` reports the roadmap's
+errors with the plan's.
+
+States: a written stage shows its word. A `plan:` stage reads its plan_execute run folder
+`<git common dir>/plan_runs/<stem>/`: no events → `planned`, a `run_done` event → `done`, a
+`run_stopped` event → `stopped`, else `running`. A set-aside run folder `<stem>.<sha8>/` is
+never read. The stage of the plan being rendered reads `--progress` instead, when given. A
+progress file that cannot be read shows its stage `planned` and prints one `roadmap:` warning.
+Rendering never writes a run folder.
+
+The roadmap is its own file: adding or editing a stage line never edits the plan `.md`, so
+`sha8` is unchanged.

@@ -425,3 +425,26 @@ def test_cli_out_and_json_warn_once(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert len([l for l in r.stderr.splitlines() if l.startswith("roadmap:")]) == 1
 # [AGENT EDIT END]
+
+
+# --------------------------------------------------------------------------- format doc
+
+# [AGENT EDIT START | agent: claude | user: wingertj | reason: the format doc's roadmap example must lint clean | date: 2026-09-28]
+def test_plan_format_roadmap_example_parses(tmp_path):
+    doc = (ROOT / "references" / "plan_format.md").read_text(encoding="utf-8")
+    assert "\n## 12. Roadmap file\n" in doc
+    section = doc.split("\n## 12. Roadmap file\n", 1)[1].split("\n## ", 1)[0]
+    block = re.search(r"^```text\n(.*?)^```", section, re.M | re.S)
+    assert block is not None
+    example = block.group(1)
+    (tmp_path / "widgets.roadmap.md").write_text(example, encoding="utf-8")
+    stems = re.findall(r"^-[ \t]+S\d+[ \t].*·[ \t]*plan:[ \t]*(\S+)[ \t]*$", example, re.M)
+    assert len(stems) == 2
+    for stem in stems:
+        (tmp_path / (stem + ".md")).write_text("", encoding="utf-8")
+    rm, errs = rp.find_roadmap(str(tmp_path / (stems[0] + ".md")))
+    assert errs == []
+    assert rm is not None and len(rm.stages) >= 4
+    assert {s.written for s in rm.stages if s.plan is None} == {"done", "next", "later", "deferred"}
+    assert any(s.info for s in rm.stages if s.plan is not None)
+# [AGENT EDIT END]
