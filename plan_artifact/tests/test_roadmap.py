@@ -2,6 +2,7 @@
 
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest <this dir> -q -p no:cacheprovider
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -109,3 +110,26 @@ def test_render_all_skips_roadmap(tmp_path):
     names = set(p.name for p in out.iterdir())
     assert {"2026-01-01-stage-one.html", "2026-01-02-stage-two.html"} <= names
     assert len([n for n in names if n.startswith("demo")]) == 0
+
+
+@pytest.mark.parametrize("ref", ["../good", "./2026-01-01-stage-one"])
+def test_roadmap_plan_ref_is_bare_stem(tmp_path, ref):
+    plan = staged(tmp_path)
+    shutil.copyfile(GOOD, tmp_path / "good.md")      # `../good` exists, but outside the folder
+    edit_roadmap(plan, "- S4 Stage four · next", "- S4 Stage four · plan: " + ref)
+    rm, errs = rp.find_roadmap(str(plan))
+    assert rm is not None
+    assert [e.rule for e in errs] == ["roadmap-plan-unknown"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file")
+def test_unreadable_roadmap_raises(tmp_path):
+    plan = staged(tmp_path)
+    extra = plan.parent / "extra.roadmap.md"
+    shutil.copyfile(plan.parent / "demo.roadmap.md", extra)
+    extra.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            rp.find_roadmap(str(plan))
+    finally:
+        extra.chmod(0o644)

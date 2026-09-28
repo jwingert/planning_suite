@@ -2183,7 +2183,9 @@ def parse_roadmap(path: str, stem: str) -> Tuple[Roadmap, List[Err]]:
             if w > LIM_PHASE:
                 err(ln, "roadmap-label-length", "stage label over %d words" % LIM_PHASE, text, w)
             if plan is not None:
-                if not os.path.isfile(os.path.join(folder, plan + ".md")):
+                # a stem is a bare file name: `../x` would name a plan outside the folder and
+                # `./x` would alias one another stage names
+                if "/" in plan or "\\" in plan or not os.path.isfile(os.path.join(folder, plan + ".md")):
                     err(ln, "roadmap-plan-unknown", "no plan %s.md in the roadmap's folder" % plan, text)
                 if plan in seen_plans:
                     err(ln, "roadmap-duplicate", "plan %s is already named by an earlier stage" % plan, text)
@@ -2228,11 +2230,7 @@ def find_roadmap(plan_path: str) -> Tuple[Optional[Roadmap], List[Err]]:
         p = os.path.join(folder, fn)
         if not fn.endswith(ROADMAP_SUFFIX) or not os.path.isfile(p):
             continue
-        try:
-            lines = _read_lines(p)
-        except OSError:
-            continue
-        if any(names_plan.match(l) for l in lines):
+        if any(names_plan.match(l) for l in _read_lines(p)):     # an unreadable roadmap raises
             found.append(p)
     if not found:
         return None, []
