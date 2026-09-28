@@ -412,6 +412,9 @@ class Model:
     base: Optional[set] = None       # repo paths at --base REV; None when no base was given
     decisions: Optional[DecisionsFile] = None
     roadmap: Optional["Roadmap"] = None    # the roadmap in the plan's folder that names this plan
+    # [AGENT EDIT START | agent: claude | user: wingertj | reason: page + sidecar from one model print one roadmap warning per file | date: 2026-09-28]
+    roadmap_warned: set = field(default_factory=set)   # progress files already given a `roadmap:` warning
+    # [AGENT EDIT END]
 
 
 # --------------------------------------------------------------------------- scanning
@@ -2271,9 +2274,10 @@ def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def run_progress(run_dir: str) -> Optional[Progress]:
+def run_progress(run_dir: str, warned: Optional[set] = None) -> Optional[Progress]:
     """The run recorded in `run_dir`, over the tasks its run.json lists (else the tasks its events
-    name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning).
+    name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning,
+    skipped when its path is already in `warned`; the path is then added to `warned`).
     Parse warnings are dropped: another stage's run file is its own page's business. The two files
     are read one after the other: a carry-over between the reads can mis-show this stage until the
     next render."""
@@ -2284,7 +2288,12 @@ def run_progress(run_dir: str) -> Optional[Progress]:
         with open(path, "rb") as fh:
             text = fh.read().decode("utf-8", "replace")
     except OSError as e:
-        print("roadmap: %s: %s" % (path, e.strerror or e), file=sys.stderr)
+        # [AGENT EDIT START | agent: claude | user: wingertj | reason: warn once per path per model | date: 2026-09-28]
+        if warned is None or path not in warned:
+            print("roadmap: %s: %s" % (path, e.strerror or e), file=sys.stderr)
+        if warned is not None:
+            warned.add(path)
+        # [AGENT EDIT END]
         return None
     events, _ = parse_progress(text)
     task_ns: Optional[List[int]] = None
@@ -2313,7 +2322,9 @@ def state_of(pr: Optional[Progress]) -> str:
 
 def stage_states(m: Model, progress: Optional[Progress] = None) -> List[StageState]:
     """Each roadmap stage's state, in roadmap order; [] without a roadmap. Only
-    `plan_runs/<stem>/` is read, never a set-aside `plan_runs/<stem>.<sha8>/`."""
+    `plan_runs/<stem>/` is read, never a set-aside `plan_runs/<stem>.<sha8>/`. An unreadable
+    progress file is warned about once per model (`m.roadmap_warned`), so a page and sidecar
+    rendered from one model print one warning."""
     rm = m.roadmap
     if rm is None:
         return []
@@ -2328,7 +2339,9 @@ def stage_states(m: Model, progress: Optional[Progress] = None) -> List[StageSta
         if active and progress is not None:
             pr = progress
         elif root:
-            pr = run_progress(os.path.join(root, st.plan))
+            # [AGENT EDIT START | agent: claude | user: wingertj | reason: one warning per file per model | date: 2026-09-28]
+            pr = run_progress(os.path.join(root, st.plan), m.roadmap_warned)
+            # [AGENT EDIT END]
         if pr is not None and pr.events:
             done, total = pr.counts["done"], pr.total
         else:
@@ -2731,8 +2744,10 @@ def roadmap_strip(pg: Page, m: Model, progress: Optional[Progress] = None) -> st
 
 
 def render_html(m: Model, progress: Optional[Progress] = None) -> str:
-    """The page. With ``progress`` the overlay parts (each marked ``data-pg``) are inserted; nothing
-    else changes."""
+    """The page. With ``progress`` the overlay parts (each marked ``data-pg``) are inserted; outside
+    the roadmap strip nothing else changes. With a roadmap attached, ``progress`` also sets the
+    active stage's chip (its state, ``rm-k`` count and ``rm-bar`` segments, inside ``data-rm``), so
+    removing the ``data-pg`` parts restores the page only for a plan without a roadmap."""
     pr = progress
     pg = Page(m)
     plan, view, c = m.plan, m.view, m.counts

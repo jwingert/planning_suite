@@ -339,8 +339,11 @@ def test_strip_chip_states(tmp_path):
     assert s3.count('<span class="rm-seg') == 4
     assert re.search(r'<span class="rm-k">([^<]*)</span>', s3).group(1) == "1/4"
     for _, _, inner in ch[:2]:
-        assert rp.icon("check") in inner
+        # [AGENT EDIT START | agent: claude | user: wingertj | reason: check icon asserted by its own path, not via rp.icon | date: 2026-09-28]
+        assert re.search(r'<svg class="ic"[^>]*><path d="M20 6 9 17l-5-5"/></svg>', inner)
+        # [AGENT EDIT END]
         assert "rm-w" not in inner
+    assert not re.search(r'<path d="M20 6 9 17l-5-5"/>', "".join(inner for _, _, inner in ch[2:]))
 
 
 def test_strip_stopped_chip(tmp_path):
@@ -399,3 +402,26 @@ def test_cli_progress_updates_active_chip(tmp_path):
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert strip_chips(b.read_text(encoding="utf-8"))[2][1] == "running"
+
+
+# [AGENT EDIT START | agent: claude | user: wingertj | reason: one roadmap warning when page and sidecar are both written | date: 2026-09-28]
+def test_page_and_sidecar_warn_once(tmp_path, capsys):
+    plan = git_staged(tmp_path)
+    (runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl").mkdir(parents=True)
+    m = rp.load(str(plan))
+    capsys.readouterr()
+    html = rp.render_html(m)
+    side = rp.sidecar(m)
+    lines = [l for l in capsys.readouterr().err.splitlines() if l.startswith("roadmap:")]
+    assert len(lines) == 1
+    assert strip_chips(html)[1][1] == "planned" and side["roadmap"]["stages"][1]["state"] == "planned"
+
+
+def test_cli_out_and_json_warn_once(tmp_path):
+    plan = git_staged(tmp_path)
+    (runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl").mkdir(parents=True)
+    r = subprocess.run([PY, str(SCRIPTS / "render_plan.py"), str(plan), "--out", str(tmp_path / "a.html"),
+                        "--json", str(tmp_path / "a.json")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len([l for l in r.stderr.splitlines() if l.startswith("roadmap:")]) == 1
+# [AGENT EDIT END]
