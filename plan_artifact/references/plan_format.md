@@ -451,7 +451,8 @@ States: a written stage shows its word. A `plan:` stage reads its plan_execute r
 `<git common dir>/plan_runs/<stem>/`: no events → `planned`, a `run_done` event → `done`, a
 `run_stopped` event → `stopped`, else `running`. A set-aside run folder `<stem>.<sha8>/` is
 never read. The stage of the plan being rendered reads `--progress` instead, when given. A
-progress file that cannot be read shows its stage `planned` and prints one `roadmap:` warning.
+run folder's progress file that cannot be read shows its stage `planned` and prints one
+`roadmap:` warning; a `--progress` file that is missing or cannot be read stops the render.
 Rendering never writes a run folder.
 
 The roadmap is its own file: adding or editing a stage line never edits the plan `.md`, so
