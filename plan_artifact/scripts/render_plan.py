@@ -411,6 +411,7 @@ class Model:
     headline: str
     base: Optional[set] = None       # repo paths at --base REV; None when no base was given
     decisions: Optional[DecisionsFile] = None
+    roadmap: Optional["Roadmap"] = None    # the roadmap in the plan's folder that names this plan
 
 
 # --------------------------------------------------------------------------- scanning
@@ -1921,6 +1922,8 @@ def build(text: str, path: str = "PLAN.md", display_path: Optional[str] = None,
             bchanges.append(parse_bchange(t, bc, bl))
     dec = read_decisions(path, repo_root, clean, outside, first_task)
     errors = lint(plan, view, clean, outside, review_focus, labels, bchanges, secs, dec, repo)
+    roadmap, rm_errors = find_roadmap(path)
+    errors.extend(rm_errors)
     for it in view.decisions:
         it.choice = not no_choice(it, dec)
     flags = list(plan.flags)       # body flags: informational, never errors
@@ -1946,7 +1949,7 @@ def build(text: str, path: str = "PLAN.md", display_path: Optional[str] = None,
               "longest_chain": len(plan.chain), "review_focus": len(review_focus)}
     headline = view.headline if (view.present and view.headline) else (plan.heading or plan.title)
     return Model(plan, view, review_focus, (gc[1], gc[2]) if gc else (0, 0), labels, bchanges, errors,
-                 flags, counts, areas, phase_edges, phase_chain, plan.title, headline, base_paths, dec)
+                 flags, counts, areas, phase_edges, phase_chain, plan.title, headline, base_paths, dec, roadmap)
 
 
 def load(path: str, display_path: Optional[str] = None, repo_root: Optional[str] = None,
@@ -2101,6 +2104,142 @@ def load_progress(path: str, m: Model) -> Tuple[Progress, List[str]]:
     events, warns = parse_progress(text)
     pr, more = summarize_progress(events, [t.n for t in m.plan.tasks])
     return pr, warns + more
+
+
+# --------------------------------------------------------------------------- roadmap
+
+RE_RM_TITLE = re.compile(r"^#[ \t]+(.+?)[ \t]+·[ \t]+roadmap[ \t]*$")
+RE_RM_STAGE = re.compile(r"^-[ \t]+(S\d+)[ \t]+(.+?)[ \t]+·[ \t]+(?:plan:[ \t]*(\S+)|(done)(?:[ \t]+(\d{4}-\d{2}-\d{2}))?"
+                         r"|(next|later|deferred))[ \t]*$")
+RE_RM_INFO = re.compile(r"^[ \t]{2,}-[ \t]+(\S.*?)[ \t]*$")
+RE_RM_STAGE_LIKE = re.compile(r"^-[ \t]+S\d+[ \t]")
+ROADMAP_SUFFIX = ".roadmap.md"
+
+
+@dataclass
+class Stage:
+    """One `- S<k> <label> · <plan: stem | done [date] | next | later | deferred>` line of a roadmap."""
+    id: str
+    label: str
+    plan: Optional[str]            # the plan stem after `plan:`
+    written: Optional[str]         # `done`, `next`, `later` or `deferred`; None for a `plan:` stage
+    date: Optional[str]            # the date after `done`
+    info: str                      # its indented `  - ` lines, joined with spaces
+    line: int                      # 1-based, in the roadmap file
+
+
+@dataclass
+class Roadmap:
+    """The `<project>.roadmap.md` in a plan's folder that names the plan on a `plan:` stage."""
+    project: str
+    path: str                      # absolute path of the roadmap file
+    stem: str                      # the plan it attached to (base name without `.md`)
+    stages: List[Stage]
+
+
+def _read_lines(path: str) -> List[str]:
+    with open(path, "rb") as fh:
+        text = fh.read().decode("utf-8", "surrogateescape")
+    if text.startswith("﻿"):
+        text = text[1:]
+    return [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
+
+
+def parse_roadmap(path: str, stem: str) -> Tuple[Roadmap, List[Err]]:
+    """The roadmap at `path`, attached to plan `stem`, and its lint errors; the stages that parsed
+    are kept even when errors exist."""
+    name = os.path.basename(path)
+    folder = os.path.dirname(path)
+    errors: List[Err] = []
+
+    def err(line: int, rule: str, what: str, text: str, words: Optional[int] = None) -> None:
+        errors.append(Err(line, rule, "%s: %s" % (name, what), text, words))
+
+    project = ""
+    stages: List[Stage] = []
+    info_at: Dict[int, Tuple[int, str]] = {}     # stage index -> (line, text) of its first info line
+    seen_plans: set = set()
+    titled = False
+    k = 0                                        # stage lines so far, malformed `- S<n> ` lines included
+    for ln, raw in enumerate(_read_lines(path), 1):
+        text = raw.strip()
+        if not text:
+            continue
+        if not titled:
+            titled = True
+            mt = RE_RM_TITLE.match(raw)
+            if mt:
+                project = mt.group(1)
+            else:
+                err(ln, "roadmap-title", "first line is not `# <project> · roadmap`", text)
+            continue
+        ms = RE_RM_STAGE.match(raw)
+        if ms:
+            k += 1
+            sid, label, plan, done, date, later = ms.groups()
+            if sid != "S%d" % k:
+                err(ln, "roadmap-id", "stage %d has id %s, not S%d" % (k, sid, k), text)
+            w = count_words(label)
+            if w > LIM_PHASE:
+                err(ln, "roadmap-label-length", "stage label over %d words" % LIM_PHASE, text, w)
+            if plan is not None:
+                if not os.path.isfile(os.path.join(folder, plan + ".md")):
+                    err(ln, "roadmap-plan-unknown", "no plan %s.md in the roadmap's folder" % plan, text)
+                if plan in seen_plans:
+                    err(ln, "roadmap-duplicate", "plan %s is already named by an earlier stage" % plan, text)
+                seen_plans.add(plan)
+            stages.append(Stage(sid, label, plan, done or later, date, "", ln))
+            continue
+        mi = RE_RM_INFO.match(raw)
+        if mi and stages:
+            st = stages[-1]
+            st.info = (st.info + " " + mi.group(1)) if st.info else mi.group(1)
+            info_at.setdefault(len(stages) - 1, (ln, text))
+            continue
+        what = "info line before the first stage" if mi else \
+            "not a stage line `- S<k> <label> · plan: <stem> | done [date] | next | later | deferred`"
+        if RE_RM_STAGE_LIKE.match(raw):
+            k += 1          # a malformed stage line keeps its place: the stages after it keep their ids
+        err(ln, "roadmap-format", what, text)
+    for i, st in enumerate(stages):
+        if not st.info:
+            continue
+        ln, text = info_at[i]
+        w, s = count_words(st.info), count_sentences(st.info)
+        if w > LIM_INFO:
+            err(ln, "roadmap-info-length", "%s info over %d words" % (st.id, LIM_INFO), text, w)
+        elif s > LIM_SENTENCES:
+            err(ln, "roadmap-info-length", "%s info over %d sentences" % (st.id, LIM_SENTENCES), text)
+    errors.sort(key=lambda e: e.line)
+    return Roadmap(project, os.path.abspath(path), stem, stages), errors
+
+
+def find_roadmap(plan_path: str) -> Tuple[Optional[Roadmap], List[Err]]:
+    """The one `*.roadmap.md` in the plan's folder that names the plan on a `plan:` stage, parsed,
+    with its lint errors. None when no roadmap names it; two or more that name it are refused."""
+    if not os.path.isfile(plan_path):
+        return None, []
+    base = os.path.basename(plan_path)
+    stem = base[:-3] if base.endswith(".md") else base
+    folder = os.path.dirname(os.path.abspath(plan_path))
+    names_plan = re.compile(r"^-[ \t]+S\d+[ \t].*·[ \t]*plan:[ \t]*%s[ \t]*$" % re.escape(stem))
+    found: List[str] = []
+    for fn in sorted(os.listdir(folder)):
+        p = os.path.join(folder, fn)
+        if not fn.endswith(ROADMAP_SUFFIX) or not os.path.isfile(p):
+            continue
+        try:
+            lines = _read_lines(p)
+        except OSError:
+            continue
+        if any(names_plan.match(l) for l in lines):
+            found.append(p)
+    if not found:
+        return None, []
+    if len(found) > 1:
+        names = ", ".join(os.path.basename(p) for p in found)
+        return None, [Err(1, "roadmap-ambiguous", "%s each name plan %s; keep one" % (names, stem))]
+    return parse_roadmap(found[0], stem)
 
 
 # --------------------------------------------------------------------------- HTML helpers
