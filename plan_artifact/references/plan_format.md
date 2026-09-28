@@ -448,8 +448,9 @@ and the page and sidecar are those of a plan without a roadmap. `--lint` reports
 errors with the plan's.
 
 States: a written stage shows its word. A `plan:` stage reads its plan_execute run folder
-`<git common dir>/plan_runs/<stem>/`: no events → `planned`, a `run_done` event → `done`, a
-`run_stopped` event → `stopped`, else `running`. A set-aside run folder `<stem>.<sha8>/` is
+`<git common dir>/plan_runs/<stem>/` and goes by its latest run-level event: no events →
+`planned`; latest run event `run_done` → `done`, `run_stopped` → `stopped`, unless task events
+follow it (a resumed run reads `running`); else `running`. A set-aside run folder `<stem>.<sha8>/` is
 never read. The stage of the plan being rendered reads `--progress` instead, when given. A
 run folder's progress file that cannot be read shows its stage `planned` and prints one
 `roadmap:` warning; a `--progress` file that is missing or cannot be read stops the render.
