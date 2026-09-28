@@ -1,7 +1,8 @@
-"""Tests for roadmap files: found beside a plan, parsed and linted.
+"""Tests for roadmap files: found beside a plan, parsed and linted, and each stage's state read.
 
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest <this dir> -q -p no:cacheprovider
 """
+import json
 import os
 import shutil
 import subprocess
@@ -133,3 +134,121 @@ def test_unreadable_roadmap_raises(tmp_path):
             rp.find_roadmap(str(plan))
     finally:
         extra.chmod(0o644)
+
+
+# --------------------------------------------------------------------------- stage states
+
+GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@t"]
+
+
+def git_staged(tmp_path: Path) -> Path:
+    """Copy every roadmap fixture into tmp_path/repo/docs/plans of a fresh git repository; return
+    the stage-two plan there."""
+    repo = tmp_path / "repo"
+    plans = repo / "docs" / "plans"
+    plans.mkdir(parents=True)
+    for f in FIXTURES.iterdir():
+        if f.is_file():
+            shutil.copyfile(f, plans / f.name)
+    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+    return plans / "2026-01-02-stage-two.md"
+
+
+def write_run(runs: Path, stem: str, events, tasks=(1, 2, 3, 4)) -> None:
+    d = runs / stem
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "run.json").write_text(json.dumps({"tasks": [{"n": n} for n in tasks]}), encoding="utf-8")
+    (d / "progress.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+
+def ev(task, state):
+    return {"t": "2026-01-01T00:00:00Z", "task": task, "state": state}
+
+
+def runs_of(tmp_path: Path) -> Path:
+    return (tmp_path / "repo" / ".git").resolve() / "plan_runs"
+
+
+def by_id(m, progress=None):
+    return {s.stage.id: s for s in rp.stage_states(m, progress)}
+
+
+ALL_DONE = [ev(None, "run_started")] + [ev(n, "done") for n in (1, 2, 3, 4)] + [ev(None, "run_done")]
+
+
+def test_runs_root_is_git_common_dir(tmp_path):
+    plan = git_staged(tmp_path)
+    expect = str(runs_of(tmp_path))
+    assert rp.runs_root(str(plan.parent)) == expect
+    repo = tmp_path / "repo"
+    subprocess.run(["git"] + GIT_ID + ["commit", "-q", "--allow-empty", "-m", "x"], cwd=str(repo), check=True)
+    subprocess.run(["git", "worktree", "add", "-q", str(tmp_path / "wt")], cwd=str(repo), check=True)
+    assert rp.runs_root(str(tmp_path / "wt")) == expect
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    assert rp.runs_root(str(alone)) is None
+
+
+@pytest.mark.parametrize("events,expect", [
+    ([], ("planned", None, None)),
+    ([ev(None, "run_started"), ev(1, "running")], ("running", 0, 4)),
+    ([ev(None, "run_started"), ev(1, "done")], ("running", 1, 4)),
+    ([ev(None, "run_started"), ev(1, "done"), ev(2, "failed"), ev(None, "run_stopped")], ("stopped", 1, 4)),
+    (ALL_DONE, ("done", 4, 4)),
+    ([ev(None, "run_started"), ev(1, "done"), ev(None, "run_stopped"), ev(2, "running")], ("running", 1, 4)),
+    (None, ("planned", None, None)),
+])
+def test_stage_state_from_run_folder(tmp_path, events, expect):
+    plan = git_staged(tmp_path)
+    if events is not None:
+        write_run(runs_of(tmp_path), "2026-01-01-stage-one", events)
+    s2 = by_id(rp.load(str(plan)))["S2"]
+    assert (s2.state, s2.done, s2.total) == expect
+    assert s2.active is False
+
+
+def test_active_stage_reads_progress_arg(tmp_path):
+    plan = git_staged(tmp_path)
+    write_run(runs_of(tmp_path), "2026-01-02-stage-two", ALL_DONE)
+    m = rp.load(str(plan))
+    pr, _ = rp.summarize_progress([ev(None, "run_started"), ev(1, "running")], [t.n for t in m.plan.tasks])
+    s3 = by_id(m, pr)["S3"]
+    assert (s3.state, s3.done, s3.total) == ("running", 0, 4)
+    assert s3.active is True and s3.progress is pr
+    s3 = by_id(m)["S3"]
+    assert (s3.state, s3.done, s3.total) == ("done", 4, 4)
+    assert s3.active is True
+
+
+def test_set_aside_runs_ignored(tmp_path):
+    plan = git_staged(tmp_path)
+    write_run(runs_of(tmp_path), "2026-01-01-stage-one.abcd1234", ALL_DONE)
+    assert by_id(rp.load(str(plan)))["S2"].state == "planned"
+
+
+def test_no_git_plan_stages_planned(tmp_path):
+    plan = staged(tmp_path)
+    st = by_id(rp.load(str(plan)))
+    assert st["S2"].state == "planned" and st["S3"].state == "planned"
+    assert st["S1"].state == "done" and st["S1"].stage.date == "2026-01-01"
+    assert (st["S4"].state, st["S5"].state, st["S6"].state) == ("next", "later", "deferred")
+
+
+def test_run_without_run_json_counts_event_tasks(tmp_path):
+    plan = git_staged(tmp_path)
+    d = runs_of(tmp_path) / "2026-01-01-stage-one"
+    d.mkdir(parents=True)
+    (d / "progress.jsonl").write_text(json.dumps(ev(1, "done")) + "\n" + json.dumps(ev(3, "running")) + "\n",
+                                      encoding="utf-8")
+    s2 = by_id(rp.load(str(plan)))["S2"]
+    assert (s2.state, s2.done, s2.total) == ("running", 1, 2)
+
+
+def test_unreadable_progress_warns_and_plans(tmp_path, capsys):
+    plan = git_staged(tmp_path)
+    (runs_of(tmp_path) / "2026-01-01-stage-one" / "progress.jsonl").mkdir(parents=True)
+    m = rp.load(str(plan))
+    capsys.readouterr()
+    assert by_id(m)["S2"].state == "planned"
+    err = capsys.readouterr().err
+    assert len([l for l in err.splitlines() if l.startswith("roadmap:")]) == 1

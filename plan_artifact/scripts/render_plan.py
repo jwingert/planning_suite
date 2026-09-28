@@ -2240,6 +2240,97 @@ def find_roadmap(plan_path: str) -> Tuple[Optional[Roadmap], List[Err]]:
     return parse_roadmap(found[0], stem)
 
 
+ROADMAP_STATES = ("done", "running", "stopped", "planned", "next", "later", "deferred")
+
+
+@dataclass
+class StageState:
+    """A roadmap stage with the state its chip shows: a written stage keeps its word, a plan stage
+    follows its run folder (or the page's own progress, for the plan the page renders)."""
+    stage: Stage
+    state: str                     # one of ROADMAP_STATES
+    done: Optional[int]            # tasks done in the stage's run; None before any event
+    total: Optional[int]           # tasks in that run; None before any event
+    active: bool                   # the stage is the plan this page renders
+    progress: Optional[Progress]   # the run it was read from
+
+
+def runs_root(folder: str) -> Optional[str]:
+    """`plan_runs` in the git common dir of the repository holding `folder`; None outside git."""
+    try:
+        r = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    return os.path.join(r.stdout.decode("utf-8", "surrogateescape").strip(), "plan_runs")
+
+
+def run_progress(run_dir: str) -> Optional[Progress]:
+    """The run recorded in `run_dir`, over the tasks its run.json lists (else the tasks its events
+    name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning).
+    Parse warnings are dropped: another stage's run file is its own page's business."""
+    path = os.path.join(run_dir, "progress.jsonl")
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read().decode("utf-8", "replace")
+    except OSError as e:
+        print("roadmap: %s: %s" % (path, e), file=sys.stderr)
+        return None
+    events, _ = parse_progress(text)
+    task_ns: Optional[List[int]] = None
+    try:
+        with open(os.path.join(run_dir, "run.json"), "rb") as fh:
+            run = json.loads(fh.read().decode("utf-8", "replace"))
+        if isinstance(run, dict) and isinstance(run.get("tasks"), list):
+            task_ns = [t["n"] for t in run["tasks"] if isinstance(t, dict) and _count(t.get("n"))]
+    except (OSError, ValueError):
+        task_ns = None
+    if task_ns is None:
+        task_ns = list(dict.fromkeys(e["task"] for e in events if e["task"] is not None))
+    return summarize_progress(events, task_ns)[0]
+
+
+def state_of(pr: Optional[Progress]) -> str:
+    """A plan stage's chip state from its run: planned before any event, then done, stopped or running."""
+    if pr is None or pr.events == 0:
+        return "planned"
+    if pr.state == "run_done":
+        return "done"
+    if pr.state == "run_stopped":
+        return "stopped"
+    return "running"
+
+
+def stage_states(m: Model, progress: Optional[Progress] = None) -> List[StageState]:
+    """Each roadmap stage's state, in roadmap order; [] without a roadmap. Only
+    `plan_runs/<stem>/` is read, never a set-aside `plan_runs/<stem>.<sha8>/`."""
+    rm = m.roadmap
+    if rm is None:
+        return []
+    root = runs_root(os.path.dirname(rm.path))
+    out: List[StageState] = []
+    for st in rm.stages:
+        if st.plan is None:
+            out.append(StageState(st, st.written, None, None, False, None))
+            continue
+        active = st.plan == rm.stem
+        pr: Optional[Progress] = None
+        if active and progress is not None:
+            pr = progress
+        elif root:
+            pr = run_progress(os.path.join(root, st.plan))
+        if pr is not None and pr.events:
+            done, total = pr.counts["done"], pr.total
+        else:
+            done = total = None
+        out.append(StageState(st, state_of(pr), done, total, active, pr))
+    return out
+
+
 # --------------------------------------------------------------------------- HTML helpers
 
 def icon(name: str, cls: str = "ic") -> str:
