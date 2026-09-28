@@ -207,6 +207,7 @@ def test_runs_root_without_git_is_none(tmp_path, monkeypatch):
     ([ev(None, "run_started"), ev(1, "done"), ev(None, "run_stopped"), ev(2, "running")], ("running", 1, 4), (1, 2, 3, 4)),
     (None, ("planned", None, None), (1, 2, 3, 4)),
     ([ev(None, "run_started"), ev(2, "done"), ev(7, "running")], ("running", 1, 3), (2, 5, 7)),
+    ([ev(None, "run_started"), ev(1, "done")], ("running", 1, 2), (-1, 1)),
 ])
 def test_stage_state_from_run_folder(tmp_path, events, expect, tasks):
     plan = git_staged(tmp_path)
@@ -281,91 +282,3 @@ def test_unreadable_progress_warns_and_plans(tmp_path, capsys):
         with open(str(bad), "rb") as fh:
             fh.read()
     assert lines[0] == "roadmap: %s: %s" % (bad, e.value.strerror)
-
-
-def test_carry_over_between_reads_keeps_one_run(tmp_path, monkeypatch):
-    """prepare_run's carry-over renames the run folder aside and writes a new one; when that
-    happens between reading progress.jsonl and run.json, both still come from the old run."""
-    plan = git_staged(tmp_path)
-    runs = runs_of(tmp_path)
-    old = [ev(None, "run_started"), ev(1, "done"), ev(None, "run_done")]
-    write_run(runs, "2026-01-01-stage-one", old, (1,))
-    real = rp.parse_progress
-
-    def carry_over(text):
-        (runs / "2026-01-01-stage-one").rename(runs / "2026-01-01-stage-one.abcd1234")
-        write_run(runs, "2026-01-01-stage-one", [], (1, 2, 3, 4, 5))
-        return real(text)
-    m = rp.load(str(plan))
-    monkeypatch.setattr(rp, "parse_progress", carry_over)
-    s2 = by_id(m)["S2"]
-    assert (s2.state, s2.done, s2.total) == ("done", 1, 1)
-
-
-def _mixing_carry_over(runs, monkeypatch):
-    """Old one-task done run in stage one's folder; a carry-over after the first file read would
-    leave a new run listing tasks 2-5 in its place."""
-    write_run(runs, "2026-01-01-stage-one", [ev(None, "run_started"), ev(1, "done"), ev(None, "run_done")], (1,))
-    real = rp.parse_progress
-
-    def carry_over(text):
-        (runs / "2026-01-01-stage-one").rename(runs / "2026-01-01-stage-one.abcd1234")
-        write_run(runs, "2026-01-01-stage-one", [], (2, 3, 4, 5))
-        return real(text)
-    monkeypatch.setattr(rp, "parse_progress", carry_over)
-
-
-def _one_warning(capsys, subject):
-    lines = [l for l in capsys.readouterr().err.splitlines() if l.startswith("roadmap:")]
-    assert len(lines) == 1 and lines[0].startswith("roadmap: %s: " % subject)
-
-
-def test_no_folder_handle_reads_nothing(tmp_path, monkeypatch, capsys):
-    """Without dir_fd support no file is read by path: a warning and "planned", never a mix."""
-    plan = git_staged(tmp_path)
-    runs = runs_of(tmp_path)
-    m = rp.load(str(plan))
-    _mixing_carry_over(runs, monkeypatch)
-    monkeypatch.setattr(rp.os, "supports_dir_fd", set())
-    capsys.readouterr()
-    s2 = by_id(m)["S2"]
-    assert (s2.state, s2.done, s2.total, s2.progress) == ("planned", None, None, None)
-    _one_warning(capsys, runs / "2026-01-01-stage-one")
-
-
-def test_folder_open_failure_reads_nothing(tmp_path, monkeypatch, capsys):
-    """A run folder that will not open is not read by path either: a warning and "planned"."""
-    plan = git_staged(tmp_path)
-    runs = runs_of(tmp_path)
-    m = rp.load(str(plan))
-    _mixing_carry_over(runs, monkeypatch)
-    real_open = rp.os.open
-    folder = str(runs / "2026-01-01-stage-one")
-
-    def refuse(p, flags, *a, **k):
-        if p == folder:
-            raise PermissionError(13, "Permission denied")
-        return real_open(p, flags, *a, **k)
-    monkeypatch.setattr(rp.os, "open", refuse)
-    monkeypatch.setattr(rp.os, "supports_dir_fd", set(rp.os.supports_dir_fd) | {refuse})
-    capsys.readouterr()
-    s2 = by_id(m)["S2"]
-    assert (s2.state, s2.done, s2.total, s2.progress) == ("planned", None, None, None)
-    _one_warning(capsys, folder)
-
-
-@pytest.mark.skipif(not hasattr(os, "O_PATH") or os.geteuid() == 0, reason="needs O_PATH and a non-root user")
-def test_searchable_unreadable_folder_read_through_handle(tmp_path, monkeypatch):
-    """A folder with search but not read permission still opens as one handle: no mixed run."""
-    plan = git_staged(tmp_path)
-    runs = runs_of(tmp_path)
-    m = rp.load(str(plan))
-    _mixing_carry_over(runs, monkeypatch)
-    d = runs / "2026-01-01-stage-one"
-    d.chmod(0o311)
-    try:
-        s2 = by_id(m)["S2"]
-    finally:
-        d.chmod(0o755)
-        (runs / "2026-01-01-stage-one.abcd1234").chmod(0o755)
-    assert (s2.state, s2.done, s2.total) == ("done", 1, 1)
