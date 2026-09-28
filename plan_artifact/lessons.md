@@ -1,7 +1,7 @@
 # Lessons
 
 Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <plan-stem>`; plan_execute appends them after each run.
-- 2026-09-26 · State a failure model in Global Constraints: what must never be silently lost, and what may fail loudly and be rerun instead of rolled back. · 2026-09-25-multiphy-project-folder
+- 2026-09-28 · State a failure model in Global Constraints: what must never be silently lost, what may fail loudly and be rerun instead of rolled back, and each accepted hazard (a race, a stale read) as a decision. · 2026-09-25-multiphy-project-folder, 2026-09-28-plan-roadmap
 - 2026-09-28 · When a task removes, renames or changes what an id can do, grep tests and docs for the id and list every hit in Files. · 2026-09-25-multiphy-project-folder, 2026-09-26-functional-likelihood
 - 2026-09-26 · Check each task's Do steps against each other and against its consumed interfaces; no step may break another's guarantee or a consumed signature. · 2026-09-25-multiphy-project-folder
 - 2026-09-26 · Scope every promise in docs, docstrings and log or error contracts to what the code checks, and name the cases it excludes. · 2026-09-25-multiphy-project-folder
@@ -10,3 +10,7 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-28 · Pin each produced signature, including its return annotation, with a test against the task's Interfaces block. · 2026-09-26-functional-likelihood
 - 2026-09-28 · Give every listed test an oracle independent of the code under test: injected truth or a hand count, never reported values. · 2026-09-26-functional-likelihood
 - 2026-09-28 · For every value a task saves, name the task that reads or displays it, or list that reader under Not in this plan. · 2026-09-26-functional-likelihood
+- 2026-09-28 · For each parsed input, state what malformed values (wrong type, negative, path-like) do in every consumer, not only in lint, and pin one test each. · 2026-09-28-plan-roadmap
+- 2026-09-28 · For each listed test, name one plausible wrong implementation it must fail, and include the fixture case that catches it. · 2026-09-28-plan-roadmap
+- 2026-09-28 · When a docs task restates behavior another task defines, copy that task's exact rule, edge cases included, rather than paraphrasing it. · 2026-09-28-plan-roadmap
+- 2026-09-28 · Name in Global Constraints which instruction wins when a session-wide convention (edit tags, headers) conflicts with a shipped-file rule. · 2026-09-28-plan-roadmap
