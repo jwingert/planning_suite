@@ -591,16 +591,20 @@ def test_state_colours_by_family():
 
 
 def test_question_chip_and_segments_are_amber():
-    def colours(css, sel_re):
-        found = set()
+    def decls(css, sel_re):
+        found = {}
         for sel, body in css_rules(css):
             if any(re.fullmatch(sel_re, s.strip()) for s in sel.split(",")):
-                found |= set(re.findall(r"var\(--([\w-]+)\)", body))
+                for prop, val in re.findall(r"([\w-]+)\s*:\s*([^;]+)", body):
+                    found[prop.strip()] = val.strip()
         return found
 
-    assert colours(rp.PROGRESS_CSS, r"\.pg-st\.question") == {"warn"}
-    assert colours(rp.PROGRESS_CSS, r"\.pg-seg\.question") == {"warn"}
-    assert colours(rp.ROADMAP_CSS, r"\.rm-seg\.question") == {"warn"}
+    chip = decls(rp.PROGRESS_CSS, r"\.pg-st\.question")
+    assert chip.get("color") == chip.get("border-color") == "var(--warn)"
+    for css, sel_re in ((rp.PROGRESS_CSS, r"\.pg-seg\.question"), (rp.ROADMAP_CSS, r"\.rm-seg\.question")):
+        seg = decls(css, sel_re)
+        assert "var(--warn)" in (seg.get("background"), seg.get("background-color")), (sel_re, seg)
+        assert set(re.findall(r"var\(--([\w-]+)\)", " ".join(seg.values()))) == {"warn"}
     page = rp.render_html(model(), progress([ev(3, "question")])[0])
     chip = re.search(r'<span class="pg-st question">(.*?)</span>', page)
     assert chip and chip.group(1) == "question"
