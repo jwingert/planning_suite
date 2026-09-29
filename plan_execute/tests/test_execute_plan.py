@@ -698,22 +698,20 @@ def test_malformed_questions_are_kept(tmp_path):
     assert r["tasks"][0]["state"] == "question"
 
 
-def test_malformed_question_fields_keep_their_text(tmp_path):
+def test_question_fields_are_coerced_with_string(tmp_path):
     out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[
-        {"question": "What should empty input return?", "gap": "g"},
-        {"title": {"k": "v"}, "options": [{"add": "x"}, "leave out"]}])})
+        {"title": "t", "task_text": ["a", "b"], "gap": "g", "question": "extra field"}])})
     qs = out["result"]["questions"]
-    assert qs[0]["title"] == "untitled question"
-    assert qs[0]["gap"] == "g · question: What should empty input return?"
-    assert qs[1]["title"] == '{"k":"v"}'
-    assert qs[1]["options"] == ['{"add":"x"}', "leave out"]
+    assert qs == [{"task": 1, "from": "implementer", "title": "t", "task_text": "a,b", "gap": "g",
+                   "options": [], "recommend": ""}]
 
 
-def test_distinct_untitled_fixer_questions_are_all_kept(tmp_path):
-    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
-                                        "Task 1 · fix 1": fix(questions=[{"gap": "one"}, {"gap": "two"}]),
+def test_same_title_across_implementer_and_fixer_is_one_question(tmp_path):
+    same = {"title": "untitled question", "gap": "g"}
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[same]),
+                                        "Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": fix(questions=[same]),
                                         "Task 1 · review 2": review("approve")})
     qs = out["result"]["questions"]
-    assert [(q["title"], q["gap"]) for q in qs] == [("untitled question", "one"),
-                                                    ("untitled question", "two")]
-    assert out["result"]["tasks"][0]["note"] == "2 questions · approve"
+    assert [(q["from"], q["title"]) for q in qs] == [("implementer", "untitled question")]
+    assert out["result"]["tasks"][0]["note"] == "1 question · approve"
