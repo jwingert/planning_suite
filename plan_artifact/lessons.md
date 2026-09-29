@@ -9,7 +9,7 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-28 · Define every metric with the frame and population it compares within, and test the case where it is undefined. · 2026-09-26-functional-likelihood
 - 2026-09-28 · Pin each produced signature, including its return annotation, with a test against the task's Interfaces block. · 2026-09-26-functional-likelihood
 - 2026-09-28 · Give every listed test an oracle independent of the code under test: injected truth or a hand count, never reported values. · 2026-09-26-functional-likelihood
-- 2026-09-28 · For every value a task saves, name the task that reads or displays it, or list that reader under Not in this plan. · 2026-09-26-functional-likelihood
+- 2026-09-29 · For each added state or file, name how every reader (reviewers, resume, carry-over) handles it, or list that reader under Not in this plan. · 2026-09-26-functional-likelihood, 2026-09-28-plan-questions
 - 2026-09-28 · For each parsed input, state what malformed values (wrong type, negative, path-like) do in every consumer, not only in lint, and pin one test each. · 2026-09-28-plan-roadmap
 - 2026-09-29 · For each listed test, name one wrong implementation it must fail; give fixture values no default or alternate source shares. · 2026-09-28-plan-roadmap, 2026-09-28-multiphy-project-runs
 - 2026-09-28 · When a docs task restates behavior another task defines, copy that task's exact rule, edge cases included, rather than paraphrasing it. · 2026-09-28-plan-roadmap
@@ -18,3 +18,6 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-29 · Make required tests import optional dependencies unconditionally, and state that a skipped required test fails the task. · 2026-09-28-multiphy-project-runs
 - 2026-09-29 · Derive every literal a test asserts from the code that sets it, citing its file:line, including behavior that predates the plan. · 2026-09-28-multiphy-project-runs
 - 2026-09-29 · When a display depends on how a value was produced, save the producing method beside it and branch on that, never on the value. · 2026-09-28-multiphy-project-runs
+- 2026-09-29 · When a Do step pins code that fills defaults (a placeholder title, empty string), check each default against every dedupe key and the failure model. · 2026-09-28-plan-questions
+- 2026-09-29 · For each CLI mode, state the check order (incompatible flags, early exits like --check, value choices) and that an explicit empty value counts as supplied. · 2026-09-28-plan-questions
+- 2026-09-29 · When a test fakes an external tool, make the fake resolve and read every path argument the way the real tool does. · 2026-09-28-plan-questions
