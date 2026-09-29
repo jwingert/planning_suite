@@ -83,7 +83,7 @@ const RULES = [
 const QUESTION_SCHEMA = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'the gap in 12 words or fewer' },
+    title: { type: 'string', minLength: 1, pattern: '\\S', description: 'the gap in 12 words or fewer; never blank' },
     task_text: { type: 'string', description: 'the task line the gap is in, quoted' },
     gap: { type: 'string', description: 'what the task text does not settle' },
     options: { type: 'array', items: { type: 'string' }, description: 'each starting "reading:", "leave out:" or "add:"' },
@@ -315,7 +315,8 @@ async function record(cmds, label, ph) {
   return r
 }
 
-// Keeps every question an agent returns, whatever its shape.
+// Keeps every question an agent returns, whatever its shape. QUESTION_SCHEMA refuses a blank title,
+// so the 'untitled question' fallback only covers output that bypassed the schema.
 function asked(list, from, n) {
   const items = Array.isArray(list) ? list : (list === undefined || list === null ? [] : [list])
   return items.map((x) => {

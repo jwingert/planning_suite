@@ -152,6 +152,19 @@ def test_agents_return_questions(tmp_path):
         assert item["properties"]["options"]["items"] == {"type": "string"}
 
 
+def test_question_titles_may_not_be_blank(tmp_path):
+    # Two blank titles would share the 'untitled question' fallback and the second would be
+    # dropped as a duplicate, so the schema refuses them and the agent must name its gap.
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    for label in ("Task 1 · implement", "Task 1 · fix 1"):
+        call = next(c for c in out["calls"] if c["label"] == label)
+        title = call["schema_full"]["properties"]["questions"]["items"]["properties"]["title"]
+        assert title["minLength"] == 1
+        assert title["pattern"] == "\\S"
+        assert [bool(re.search(title["pattern"], s)) for s in ("", " ", "\t\n", "a gap")] == [
+            False, False, False, True]
+
+
 def test_prompts_ask_for_questions(tmp_path):
     out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
     assert prompt(out, "Task 1 · implement").endswith(
