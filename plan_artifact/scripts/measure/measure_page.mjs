@@ -282,9 +282,9 @@ function installLib() {
       res.motion = { animations: anims.length, animationList: anims.slice(0, 10), transitions: trans.length, transitionList: trans.slice(0, 10), declared: declared.length, declaredList: declared.slice(0, 10) };
     }
     if (opt.firstScreen) {
-      // `asked` and `progress` are optional: checked only when the page has them
-      const need = { headline: '[data-m="headline"]', asked: '[data-m="asked"]', tiles: '[data-m="tiles"]', progress: '[data-m="progress"]', needs: '[data-m="needs"]', phases: '[data-m="phases"]' };
-      const optional = new Set(['asked', 'progress']);
+      // `roadmap`, `asked` and `progress` are optional: checked only when the page has them
+      const need = { roadmap: '[data-m="roadmap"]', headline: '[data-m="headline"]', asked: '[data-m="asked"]', tiles: '[data-m="tiles"]', progress: '[data-m="progress"]', needs: '[data-m="needs"]', phases: '[data-m="phases"]' };
+      const optional = new Set(['roadmap', 'asked', 'progress']);
       const out = { missing: [], below: [], tiles: null, bottoms: {} };
       for (const [k, q] of Object.entries(need)) {
         const el = document.querySelector(q);
@@ -771,7 +771,7 @@ if (R.colorLight && R.colorDark) {
     [{ text: `light: ${fam(cl)}`, selector: 'desktop-light-full.png' }, { text: `dark: ${fam(cd)}`, selector: 'desktop-dark-full.png' }]);
 } else { miss('saturated_le_10pct'); miss('hues_le_4'); }
 
-const FIRST_LIMIT = 'headline · asked (if present) · 4 tiles · progress (if present) · needs · phases above 900 px';
+const FIRST_LIMIT = 'roadmap (if present) · headline · asked (if present) · 4 tiles · progress (if present) · needs · phases above 900 px';
 if (!hooks) add('first_screen', false, NO_HOOKS, FIRST_LIMIT);
 else if (L.firstScreen) {
   const f = L.firstScreen; const tilesOk = f.tiles === 4;

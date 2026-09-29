@@ -43,7 +43,7 @@ Words: whitespace tokens. One `<code>` element = 1 word. Tokens with no letter o
 | `no_motion` | 0 running or declared animations, no transition > 0.12 s; with reduced motion, 0 of either |
 | `no_emoji` | no Extended_Pictographic / Emoji_Presentation except ⓘ ℹ and arrows, in visible and popover text |
 | `saturated_le_10pct` / `hues_le_4` | full-page light and dark: saturated pixels ≤ 10%, ≤ 4 hue families |
-| `first_screen` | `headline`, `tiles` (4 × `tile`), `needs`, `phases` exist and end above y = 900; `asked` and `progress` are optional and, when present, also end above y = 900 |
+| `first_screen` | `headline`, `tiles` (4 × `tile`), `needs`, `phases` exist and end above y = 900; `roadmap`, `asked` and `progress` are optional and, when present, also end above y = 900 |
 | `headline_le_8` `titles_le_8` `labels_le_10` `bc_sides_le_6` | `data-m` hooks within the SKILL.md limits (a hookless page fails `no hooks`) |
 | `node_labels_le_4` `edge_labels_le_3` | `g.node` / `.edgeLabel` in `figure[data-m=diagram]` |
 | `nodes_have_info` | every `g.node` in architecture figures (`[data-kind=architecture]`; with no `data-kind`, every figure outside a section whose id or heading says "workflow") has `data-info` naming a `[popover]`. Workflow and build nodes are exempt |

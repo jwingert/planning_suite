@@ -174,6 +174,22 @@ Section heads: display-size title, computed from the plan (counts), no eyebrows.
 the diagram captions. Cards (border + radius) only for stat tiles and phase steps. No emoji, no
 accent rails, no shadows.
 
+## Roadmap strip (a plan named by a roadmap)
+
+Emitted only when a `<project>.roadmap.md` names the plan (`references/plan_format.md` §12).
+
+- **Place**: above the eyebrow, the page's first row: `<project> · roadmap`, then one chip per
+  stage in roadmap order, caption size, wrapping.
+- **Chip**: `check` icon (accent) for `done`; the stage label; on this plan's chip, once its
+  run has events, the task bar (one segment per task, coloured as the progress overlay); `k/N`
+  done on a `running` or `stopped` chip; every chip not `done` ends with `· <state>`
+  (`running`, `stopped`, `planned`, `next`, `later`, `deferred`); a stage with an indented line
+  gets an ⓘ popover.
+- **Colours**: this plan's chip active (`--accent` border, `--accent-soft` fill); `stopped` in
+  danger; every other chip muted. Only the page's tokens, no motion.
+- **Hooks**: `data-m="roadmap"` on the strip; every strip part (the strip, its style, its
+  popovers) carries `data-rm`. The `first_screen` check includes the strip when present.
+
 ## Progress overlay (`--progress FILE`)
 
 Input: plan_execute's `progress.jsonl`, parsed with the stdlib; render_plan never imports
@@ -208,13 +224,15 @@ plus:
   labels, `files` (node id → path), `symbols` (node id → name), `info_nodes` (ids with a
   written ⓘ);
 - with `--progress`: `progress: {task: {state, commit, verdict, findings, round, note}}` and the
-  run-level `{started, done, failed, current}`.
+  run-level `{started, done, failed, current}`;
+- with a roadmap: `roadmap: {project, path, stages[]}`, each stage `id`, `label`, `state`,
+  `date`, `plan`, `done`, `total`, `active`, `info`.
 
 ## Measure checks (measure_page; any failure = not done)
 
 Every text limit in SKILL.md · 0 visible blocks > 25 words · popups reveal ≥ 30 words and open
 on click/focus · ≤ 3 text sizes · no emoji · saturated ≤ 10% · ≤ 4 hue families · first screen
-holds headline + tiles + needs-you + phases, and the asked and progress lines when present (all
+holds headline + tiles + needs-you + phases, and the roadmap strip, asked and progress lines when present (all
 end above y = 900 at 1280 × 900) · every Architecture node opens a popup (written or computed) · page never
 wider than the viewport · each diagram drawn ≤ 1064 × 860 px · the plan path appears once, in
 code font, not uppercased. `scripts/measure/README.md` lists each check.
@@ -225,6 +243,7 @@ The page sets `window.__planReady = true` after every diagram has rendered (or f
 
 | Hook | On | Limit checked |
 |---|---|---|
+| `data-m="roadmap"` | the roadmap strip (when a roadmap names the plan) | first screen |
 | `data-m="headline"` | the headline | 8 words |
 | `data-m="asked"` | the asked line | first screen |
 | `data-m="tiles"` > 4 × `data-m="tile"` | stat tiles | first screen |

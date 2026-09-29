@@ -31,14 +31,15 @@ for `python3` (setup: `<skill>/scripts/measure/README.md`).
 - REPO = the git root of the repository the plan changes.
 - `<plans>` = the repo's existing git-ignored plans folder: a `docs/*/plans/` or `docs/plans/`
   that `git -C REPO check-ignore` reports. None → `docs/plans/`. Not ignored → add `<plans>/`
-  to `.git/info/exclude` by default and say so in one line of the first reply (it changes no
-  tracked file). That line is not a question and does not use the question budget. Ask only
-  when the user wants plans tracked.
+  to `.git/info/exclude` by default (no tracked file changes) and say so in one line of the
+  first reply: not a question, outside the question budget. Ask only when plans should be tracked.
 - Plan: `<plans>/YYYY-MM-DD-<topic>.md`. Decisions: `<plans>/YYYY-MM-DD-<topic>.decisions.md`,
   named in the plan header `**Decisions:**` by a path from the repo root (recommended: it
   resolves during a worktree run), or a bare name next to the plan. Lint looks from the repo
   root, the root of the repo the plan sits in, then the plan's folder.
   Retro (plan_execute writes it): `<plans>/YYYY-MM-DD-<topic>.retro.md`.
+- Roadmap: `<plans>/<project>.roadmap.md`, one per multi-plan project; every plan it names
+  shows it on top (`references/plan_format.md` §12).
 - Page, sidecar, measure output: the session scratchpad, or `<plans>/` if the user asks.
 
 ## Flow
@@ -78,7 +79,8 @@ for `python3` (setup: `<skill>/scripts/measure/README.md`).
      reply. One proceed only: never ask "Write the tasks?". A later change request edits the
      decisions file and the plan, then steps 4–5 again.
 2. Read `lessons.md` (next to this file). Apply every rule that fits.
-3. Write the plan `.md` (`references/plan_format.md`). Run its self-check.
+3. Write the plan `.md` (`references/plan_format.md`). Run its self-check. A plan that is one
+   stage of a larger project gets its stage line (`plan: <stem>`) added or updated in that roadmap.
 4. Lint, render, measure:
    ```
    python3 <skill>/scripts/render_plan.py PLAN --lint
@@ -195,5 +197,4 @@ If the first box fails, you are not done.
   rule you don't recognise.
 - `references/page_design.md`: only to change the renderer or measure_page.
 - `lessons.md`: before writing tasks (step 2). plan_execute appends to it.
-- `examples/widget_cache.md` and `examples/widget_cache.decisions.md`: a complete lint-clean
-  plan and its decisions file.
+- `examples/widget_cache.md` + `examples/widget_cache.decisions.md`: a lint-clean plan + decisions.

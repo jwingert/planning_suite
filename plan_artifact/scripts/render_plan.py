@@ -412,6 +412,8 @@ class Model:
     headline: str
     base: Optional[set] = None       # repo paths at --base REV; None when no base was given
     decisions: Optional[DecisionsFile] = None
+    roadmap: Optional["Roadmap"] = None    # the roadmap in the plan's folder that names this plan
+    roadmap_warned: set = field(default_factory=set)   # progress files already given a `roadmap:` warning
 
 
 # --------------------------------------------------------------------------- scanning
@@ -1922,6 +1924,8 @@ def build(text: str, path: str = "PLAN.md", display_path: Optional[str] = None,
             bchanges.append(parse_bchange(t, bc, bl))
     dec = read_decisions(path, repo_root, clean, outside, first_task)
     errors = lint(plan, view, clean, outside, review_focus, labels, bchanges, secs, dec, repo)
+    roadmap, rm_errors = find_roadmap(path)
+    errors.extend(rm_errors)
     for it in view.decisions:
         it.choice = not no_choice(it, dec)
     flags = list(plan.flags)       # body flags: informational, never errors
@@ -1947,7 +1951,7 @@ def build(text: str, path: str = "PLAN.md", display_path: Optional[str] = None,
               "longest_chain": len(plan.chain), "review_focus": len(review_focus)}
     headline = view.headline if (view.present and view.headline) else (plan.heading or plan.title)
     return Model(plan, view, review_focus, (gc[1], gc[2]) if gc else (0, 0), labels, bchanges, errors,
-                 flags, counts, areas, phase_edges, phase_chain, plan.title, headline, base_paths, dec)
+                 flags, counts, areas, phase_edges, phase_chain, plan.title, headline, base_paths, dec, roadmap)
 
 
 def load(path: str, display_path: Optional[str] = None, repo_root: Optional[str] = None,
@@ -2102,6 +2106,243 @@ def load_progress(path: str, m: Model) -> Tuple[Progress, List[str]]:
     events, warns = parse_progress(text)
     pr, more = summarize_progress(events, [t.n for t in m.plan.tasks])
     return pr, warns + more
+
+
+# --------------------------------------------------------------------------- roadmap
+
+RE_RM_TITLE = re.compile(r"^#[ \t]+(.+?)[ \t]+·[ \t]+roadmap[ \t]*$")
+RE_RM_STAGE = re.compile(r"^-[ \t]+(S\d+)[ \t]+(.+?)[ \t]+·[ \t]+(?:plan:[ \t]*(\S+)|(done)(?:[ \t]+(\d{4}-\d{2}-\d{2}))?"
+                         r"|(next|later|deferred))[ \t]*$")
+RE_RM_INFO = re.compile(r"^[ \t]{2,}-[ \t]+(\S.*?)[ \t]*$")
+RE_RM_STAGE_LIKE = re.compile(r"^-[ \t]+S\d+[ \t]")
+ROADMAP_SUFFIX = ".roadmap.md"
+
+
+@dataclass
+class Stage:
+    """One `- S<k> <label> · <plan: stem | done [date] | next | later | deferred>` line of a roadmap."""
+    id: str
+    label: str
+    plan: Optional[str]            # the plan stem after `plan:`
+    written: Optional[str]         # `done`, `next`, `later` or `deferred`; None for a `plan:` stage
+    date: Optional[str]            # the date after `done`
+    info: str                      # its indented `  - ` lines, joined with spaces
+    line: int                      # 1-based, in the roadmap file
+
+
+@dataclass
+class Roadmap:
+    """The `<project>.roadmap.md` in a plan's folder that names the plan on a `plan:` stage."""
+    project: str
+    path: str                      # absolute path of the roadmap file
+    stem: str                      # the plan it attached to (base name without `.md`)
+    stages: List[Stage]
+
+
+def _read_lines(path: str) -> List[str]:
+    with open(path, "rb") as fh:
+        text = fh.read().decode("utf-8", "surrogateescape")
+    if text.startswith("﻿"):
+        text = text[1:]
+    return [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
+
+
+def parse_roadmap(path: str, stem: str) -> Tuple[Roadmap, List[Err]]:
+    """The roadmap at `path`, attached to plan `stem`, and its lint errors; the stages that parsed
+    are kept even when errors exist."""
+    name = os.path.basename(path)
+    folder = os.path.dirname(path)
+    errors: List[Err] = []
+
+    def err(line: int, rule: str, what: str, text: str, words: Optional[int] = None) -> None:
+        errors.append(Err(line, rule, "%s: %s" % (name, what), text, words))
+
+    project = ""
+    stages: List[Stage] = []
+    info_at: Dict[int, Tuple[int, str]] = {}     # stage index -> (line, text) of its first info line
+    seen_plans: set = set()
+    titled = False
+    k = 0                                        # stage lines so far, malformed `- S<n> ` lines included
+    for ln, raw in enumerate(_read_lines(path), 1):
+        text = raw.strip()
+        if not text:
+            continue
+        if not titled:
+            titled = True
+            mt = RE_RM_TITLE.match(raw)
+            if mt:
+                project = mt.group(1)
+            else:
+                err(ln, "roadmap-title", "first line is not `# <project> · roadmap`", text)
+            continue
+        ms = RE_RM_STAGE.match(raw)
+        if ms:
+            k += 1
+            sid, label, plan, done, date, later = ms.groups()
+            if sid != "S%d" % k:
+                err(ln, "roadmap-id", "stage %d has id %s, not S%d" % (k, sid, k), text)
+            w = count_words(label)
+            if w > LIM_PHASE:
+                err(ln, "roadmap-label-length", "stage label over %d words" % LIM_PHASE, text, w)
+            if plan is not None:
+                # a stem is a bare file name: `../x` would name a plan outside the folder and
+                # `./x` would alias one another stage names
+                if "/" in plan or "\\" in plan or not os.path.isfile(os.path.join(folder, plan + ".md")):
+                    err(ln, "roadmap-plan-unknown", "no plan %s.md in the roadmap's folder" % plan, text)
+                if plan in seen_plans:
+                    err(ln, "roadmap-duplicate", "plan %s is already named by an earlier stage" % plan, text)
+                seen_plans.add(plan)
+            stages.append(Stage(sid, label, plan, done or later, date, "", ln))
+            continue
+        mi = RE_RM_INFO.match(raw)
+        if mi and stages:
+            st = stages[-1]
+            st.info = (st.info + " " + mi.group(1)) if st.info else mi.group(1)
+            info_at.setdefault(len(stages) - 1, (ln, text))
+            continue
+        what = "info line before the first stage" if mi else \
+            "not a stage line `- S<k> <label> · plan: <stem> | done [date] | next | later | deferred`"
+        if RE_RM_STAGE_LIKE.match(raw):
+            k += 1          # a malformed stage line keeps its place: the stages after it keep their ids
+        err(ln, "roadmap-format", what, text)
+    for i, st in enumerate(stages):
+        if not st.info:
+            continue
+        ln, text = info_at[i]
+        w, s = count_words(st.info), count_sentences(st.info)
+        if w > LIM_INFO:
+            err(ln, "roadmap-info-length", "%s info over %d words" % (st.id, LIM_INFO), text, w)
+        elif s > LIM_SENTENCES:
+            err(ln, "roadmap-info-length", "%s info over %d sentences" % (st.id, LIM_SENTENCES), text)
+    errors.sort(key=lambda e: e.line)
+    return Roadmap(project, os.path.abspath(path), stem, stages), errors
+
+
+def find_roadmap(plan_path: str) -> Tuple[Optional[Roadmap], List[Err]]:
+    """The one `*.roadmap.md` in the plan's folder that names the plan on a `plan:` stage, parsed,
+    with its lint errors. None when no roadmap names it; two or more that name it are refused."""
+    if not os.path.isfile(plan_path):
+        return None, []
+    base = os.path.basename(plan_path)
+    stem = base[:-3] if base.endswith(".md") else base
+    folder = os.path.dirname(os.path.abspath(plan_path))
+    names_plan = re.compile(r"^-[ \t]+S\d+[ \t].*·[ \t]*plan:[ \t]*%s[ \t]*$" % re.escape(stem))
+    found: List[str] = []
+    for fn in sorted(os.listdir(folder)):
+        p = os.path.join(folder, fn)
+        if not fn.endswith(ROADMAP_SUFFIX) or not os.path.isfile(p):
+            continue
+        if any(names_plan.match(l) for l in _read_lines(p)):     # an unreadable roadmap raises
+            found.append(p)
+    if not found:
+        return None, []
+    if len(found) > 1:
+        names = ", ".join(os.path.basename(p) for p in found)
+        return None, [Err(1, "roadmap-ambiguous", "%s each name plan %s; keep one" % (names, stem))]
+    return parse_roadmap(found[0], stem)
+
+
+ROADMAP_STATES = ("done", "running", "stopped", "planned", "next", "later", "deferred")
+
+
+@dataclass
+class StageState:
+    """A roadmap stage with the state its chip shows: a written stage keeps its word, a plan stage
+    follows its run folder (or the page's own progress, for the plan the page renders)."""
+    stage: Stage
+    state: str                     # one of ROADMAP_STATES
+    done: Optional[int]            # tasks done in the stage's run; None before any event
+    total: Optional[int]           # tasks in that run; None before any event
+    active: bool                   # the stage is the plan this page renders
+    progress: Optional[Progress]   # the run it was read from
+
+
+def runs_root(folder: str) -> Optional[str]:
+    """`plan_runs` in the git common dir of the repository holding `folder`; None outside git."""
+    try:
+        r = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    return os.path.join(r.stdout.decode("utf-8", "surrogateescape").strip(), "plan_runs")
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def run_progress(run_dir: str, warned: Optional[set] = None) -> Optional[Progress]:
+    """The run recorded in `run_dir`, over the tasks its run.json lists (else the tasks its events
+    name); None when it has no progress file, or that file cannot be read (one `roadmap:` warning,
+    skipped when its path is already in `warned`; the path is then added to `warned`).
+    Parse warnings are dropped: another stage's run file is its own page's business. The two files
+    are read one after the other: a carry-over between the reads can mis-show this stage until the
+    next render."""
+    path = os.path.join(run_dir, "progress.jsonl")
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read().decode("utf-8", "replace")
+    except OSError as e:
+        if warned is None or path not in warned:
+            print("roadmap: %s: %s" % (path, e.strerror or e), file=sys.stderr)
+        if warned is not None:
+            warned.add(path)
+        return None
+    events, _ = parse_progress(text)
+    task_ns: Optional[List[int]] = None
+    try:
+        with open(os.path.join(run_dir, "run.json"), "rb") as fh:
+            run = json.loads(fh.read().decode("utf-8", "replace"))
+        if isinstance(run, dict) and isinstance(run.get("tasks"), list):
+            task_ns = [t["n"] for t in run["tasks"] if isinstance(t, dict) and _is_int(t.get("n"))]
+    except (OSError, ValueError):
+        task_ns = None
+    if task_ns is None:
+        task_ns = list(dict.fromkeys(e["task"] for e in events if e["task"] is not None))
+    return summarize_progress(events, task_ns)[0]
+
+
+def state_of(pr: Optional[Progress]) -> str:
+    """A plan stage's chip state from its run: planned before any event, then done, stopped or running."""
+    if pr is None or pr.events == 0:
+        return "planned"
+    if pr.state == "run_done":
+        return "done"
+    if pr.state == "run_stopped":
+        return "stopped"
+    return "running"
+
+
+def stage_states(m: Model, progress: Optional[Progress] = None) -> List[StageState]:
+    """Each roadmap stage's state, in roadmap order; [] without a roadmap. Only
+    `plan_runs/<stem>/` is read, never a set-aside `plan_runs/<stem>.<sha8>/`. An unreadable
+    progress file is warned about once per model (`m.roadmap_warned`), so a page and sidecar
+    rendered from one model print one warning."""
+    rm = m.roadmap
+    if rm is None:
+        return []
+    root = runs_root(os.path.dirname(rm.path))
+    out: List[StageState] = []
+    for st in rm.stages:
+        if st.plan is None:
+            out.append(StageState(st, st.written, None, None, False, None))
+            continue
+        active = st.plan == rm.stem
+        pr: Optional[Progress] = None
+        if active and progress is not None:
+            pr = progress
+        elif root:
+            pr = run_progress(os.path.join(root, st.plan), m.roadmap_warned)
+        if pr is not None and pr.events:
+            done, total = pr.counts["done"], pr.total
+        else:
+            done = total = None
+        out.append(StageState(st, state_of(pr), done, total, active, pr))
+    return out
 
 
 # --------------------------------------------------------------------------- HTML helpers
@@ -2502,9 +2743,38 @@ def progress_task(pr: Progress, n: int) -> str:
     return '<span class="pg-row" data-pg>%s</span>' % "".join(parts)
 
 
+def roadmap_strip(pg: Page, m: Model, progress: Optional[Progress] = None) -> str:
+    """The project's stages as one chip row (each part marked ``data-rm``); "" without a roadmap."""
+    states = stage_states(m, progress)
+    if not states:
+        return ""
+    lis = []
+    for s in states:
+        st = s.stage
+        on = " on" if s.active else ""
+        cur = ' aria-current="step"' if s.active else ""
+        check = icon("check") if s.state == "done" else ""
+        bar = ""
+        if s.active and s.progress is not None and s.progress.events:
+            segs = "".join('<span class="rm-seg %s"></span>' % s.progress.tasks.get(t.n, {}).get("state", "none")
+                           for t in m.plan.tasks)
+            bar = '<span class="rm-bar" aria-hidden="true">%s</span>' % segs
+        count = ('<span class="rm-k">%d/%d</span>' % (s.done, s.total)
+                 if s.state in ("running", "stopped") and s.done is not None else "")
+        word = '<span class="rm-w">· %s</span>' % s.state if s.state != "done" else ""
+        info = pg.pop("rm-" + st.id, inline(st.info), st.label, "data-rm") if st.info else ""
+        lis.append('<li class="rm-c %s%s" data-state="%s"%s>%s<span data-m="label">%s</span>%s%s%s%s</li>'
+                   % (s.state, on, s.state, cur, check, inline(st.label), bar, count, word, info))
+    project = esc(m.roadmap.project)
+    return ('<nav class="rm" data-m="roadmap" data-rm aria-label="%s roadmap"><span class="rm-l">%s · roadmap</span>'
+            '<ol class="rm-s">%s</ol></nav>' % (project, project, "".join(lis)))
+
+
 def render_html(m: Model, progress: Optional[Progress] = None) -> str:
-    """The page. With ``progress`` the overlay parts (each marked ``data-pg``) are inserted; nothing
-    else changes."""
+    """The page. With ``progress`` the overlay parts (each marked ``data-pg``) are inserted; outside
+    the roadmap strip nothing else changes. With a roadmap attached, ``progress`` also sets the
+    active stage's chip (its state, ``rm-k`` count and ``rm-bar`` segments, inside ``data-rm``), so
+    removing the ``data-pg`` parts restores the page only for a plan without a roadmap."""
     pr = progress
     pg = Page(m)
     plan, view, c = m.plan, m.view, m.counts
@@ -2512,9 +2782,14 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
     P.append("<title>%s</title>\n" % esc(m.title))
     P.append('<link rel="stylesheet" href="%s">\n' % esc(FONT_HREF))
     P.append("<style>%s</style>\n" % CSS)
+    strip = roadmap_strip(pg, m, pr)        # built before the header, so its popovers come first
+    if strip:
+        P.append("<style data-rm>%s</style>\n" % ROADMAP_CSS)
     if pr is not None:
         P.append("<style data-pg>%s</style>\n" % PROGRESS_CSS)
     P.append('<div class="pv" id="pv-top">\n')
+    if strip:
+        P.append(strip + "\n")
 
     # ---- header: eyebrow, headline, tiles (the plan's one path identity is in the footer)
     spec = plain(plan.fields.get("spec", ""))
@@ -2831,7 +3106,8 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
              % (esc(plan.display_path), (" · spec <code>%s</code>" % esc(spec_path)) if spec_path else "",
                 esc(plan.sha8)))
     P.append('<div class="pops">%s</div>\n' % "".join(
-        '<div class="pop" id="%s" popover>%s</div>' % (pid, body) for pid, body, _ in pg.pops))
+        '<div class="pop" id="%s" popover%s>%s</div>' % (pid, (" " + extra) if extra else "", body)
+        for pid, body, extra in pg.pops))
     P.append("</div>\n")
     P.append('<script src="%s"></script>\n' % MERMAID_SRC)
     P.append("<script>%s</script>\n" % JS.replace("__ELK_SRC__", ELK_SRC))
@@ -2897,6 +3173,13 @@ def sidecar(m: Model, progress: Optional[Progress] = None) -> dict:
         data["run"] = {"started": pr.started, "done": ns("done"), "failed": ns("failed"), "current": pr.current,
                        "blocked": ns("blocked"), "skipped": ns("skipped"), "total": pr.total, "state": pr.state,
                        "base": pr.base, "updated": pr.updated}
+    states = stage_states(m, progress)
+    if states:
+        data["roadmap"] = {"project": m.roadmap.project, "path": os.path.basename(m.roadmap.path),
+                           "stages": [{"id": s.stage.id, "label": s.stage.label, "state": s.state,
+                                       "date": s.stage.date, "plan": s.stage.plan, "done": s.done,
+                                       "total": s.total, "active": s.active, "info": s.stage.info}
+                                      for s in states]}
     return data
 
 
@@ -3136,6 +3419,25 @@ background:var(--surface);color:var(--ink)}
 .pg-st.failed,.pg-st.blocked{color:var(--danger);border-color:var(--danger)}
 .pg-v{color:var(--ink)}
 .pg-f{font-family:var(--mono)}
+"""
+
+# The roadmap strip's rules: only the page's colour tokens, the small size, no motion.
+ROADMAP_CSS = r"""
+.rm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 14px;font-size:12.5px;line-height:1.35}
+.rm-l{color:var(--muted);font-weight:600}
+.rm-s{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.rm-c{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--rule);border-radius:999px;
+color:var(--muted);background:var(--surface)}
+.rm-c.on{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.rm-c.stopped{border-color:var(--danger);color:var(--danger)}
+.rm-c .ic{width:14px;height:14px;color:var(--accent)}
+.rm-bar{display:inline-flex;gap:2px;height:6px;width:48px}
+.rm-seg{flex:1 1 0;min-width:0;border-radius:2px;background:var(--rule)}
+.rm-seg.running,.rm-seg.review{background:var(--muted)}
+.rm-seg.fixing{background:var(--warn)}
+.rm-seg.done{background:var(--accent)}
+.rm-seg.failed,.rm-seg.blocked{background:var(--danger)}
+.rm-k{font-variant-numeric:tabular-nums}
 """
 
 JS = r"""

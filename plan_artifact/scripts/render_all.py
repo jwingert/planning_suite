@@ -4,7 +4,7 @@
 Usage:
     render_all.py PLANS_DIR [OUT_DIR] [--rules]
 
-Each plan X.md (not X.decisions.md or X.retro.md) is written to OUT_DIR/X.html and OUT_DIR/X.json
+Each plan X.md (not X.decisions.md, X.retro.md or X.roadmap.md) is written to OUT_DIR/X.html and OUT_DIR/X.json
 (default OUT_DIR: a new temporary folder, printed first). Output lines: ``name · ok|crash · <n> tasks · <n> flags · <n> errors``
 (a crash line carries the exception instead of the counts; its traceback is written to
 OUT_DIR/X.crash.txt). ``--rules`` adds each plan's lint errors by rule, and a total by rule at
@@ -24,7 +24,7 @@ sys.path.insert(0, HERE)
 import render_plan  # noqa: E402
 
 USAGE = "usage: render_all.py PLANS_DIR [OUT_DIR] [--rules]"
-COMPANIONS = (".decisions.md", ".retro.md")      # files beside a plan that are not plans
+COMPANIONS = (".decisions.md", ".retro.md", ".roadmap.md")      # files beside a plan that are not plans
 
 
 def render_one(md_path: str, out_dir: str):
