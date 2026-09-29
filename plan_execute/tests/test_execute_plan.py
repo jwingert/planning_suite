@@ -606,6 +606,16 @@ def test_final_fixer_questions_come_back_with_run_done(tmp_path):
     assert set(r["final"]) == {"verdict", "counts", "rounds"}
 
 
+def test_final_fixer_plan_defect_decline_becomes_a_question(tmp_path):
+    out = simulate(tmp_path, responses={"Final review 1": review(m=2),
+                                        "Final fix": fix(declined=[DEFECT])})
+    r = out["result"]
+    assert r["stopped_at"] is None
+    assert r["questions"] == [{"task": None, "from": "fixer", "title": "plan: needs a lock",
+                               "task_text": "", "gap": "plan defect: needs a lock; left for the user",
+                               "options": [], "recommend": ""}]
+
+
 def test_a_run_without_questions_records_as_before(tmp_path):
     out = simulate(tmp_path)
     r = out["result"]
