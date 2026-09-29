@@ -894,6 +894,25 @@ def test_gaps_missing_flags_exit_2(gctx):
     assert "missing --plan, --checklist" in res.stderr
 
 
+def test_gaps_with_check_still_validates_and_runs_the_gap_check(gctx):
+    s = gctx
+    res = run("codex_review.py", "--gaps", "--check", "--repo", s["repo"], "--out", s["out"])
+    assert res.returncode == 2
+    assert "missing --plan, --checklist" in res.stderr
+    res = gap_run(s, "--check")
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "2 gaps · 1 reading · 1 decision"
+    assert len(json.loads(s["out"].read_text())["findings"]) == 2
+
+
+def test_gaps_empty_decisions_exits_1_before_the_companion(gctx):
+    s = gctx
+    res = gap_run(s, "--decisions", "")
+    assert res.returncode == 1
+    assert "decisions file not found" in res.stderr
+    assert not s["argv"].exists() and not s["out"].exists()
+
+
 def test_gaps_checklist_without_sections_exits_1(gctx):
     s = gctx
     checklist = s["tmp"] / "checklist.md"

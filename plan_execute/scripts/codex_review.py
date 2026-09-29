@@ -639,7 +639,7 @@ def gaps(args) -> int:
     if not checklist.is_file():
         raise ReviewError("checklist not found: %s" % checklist)
     decisions = "none"
-    if args.decisions:
+    if args.decisions is not None:
         dp = Path(args.decisions)
         if not dp.is_file():
             raise ReviewError("decisions file not found: %s" % dp)
@@ -721,10 +721,7 @@ def main(argv=None) -> int:
                  if v is not None]
         if stray:
             ap.error("%s needs --gaps" % ", ".join(stray))
-    if args.check:
-        ok, msg, _ = check()
-        print(msg)
-        return 0 if ok else 1
+    # --gaps validates and runs its check even when --check is also given.
     if args.gaps:
         missing = [f for f, v in (("--repo", args.repo), ("--plan", args.plan),
                                   ("--checklist", args.checklist), ("--out", args.out)) if not v]
@@ -735,6 +732,10 @@ def main(argv=None) -> int:
         except ReviewError as exc:
             sys.stderr.write("codex_review.py: error: %s\n" % exc)
             return 1
+    if args.check:
+        ok, msg, _ = check()
+        print(msg)
+        return 0 if ok else 1
     if args.brief and args.plan:
         ap.error("argument --plan: not allowed with argument --brief")
     missing = [f for f, v in (("--repo", args.repo), ("--base", args.base), ("--out", args.out))
