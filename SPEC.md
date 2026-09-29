@@ -352,6 +352,11 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
   Prints `verdict · N findings (c/h/m/l)`. Exit 0 with a verdict. Exit 3 when Codex returned no
   parseable result (the caller falls back to the Claude reviewer). Timeout 20 min.
 
+`python3 codex_review.py --gaps --repo REPO --plan PLAN --checklist FILE --out OUT.json [--decisions FILE] [--model M] [--timeout SECONDS]`
+- Gap check: `node COMPANION task --json --cwd REPO --prompt-file <out stem>.prompt.md [--model M]`,
+  read-only; the answer is the first JSON object with `findings` in `rawOutput`; exit 3 when there
+  is none.
+
 ### workflow/execute_plan.js (Workflow script; plain JS, no file access)
 `export const meta = {name: 'execute-plan', description: …, phases: [{title:'Tasks'},{title:'Final review'}]}`.
 `args` = the run.json object plus `{skill_dir, max_fix_rounds (default 2), done: [task numbers already done]}`.

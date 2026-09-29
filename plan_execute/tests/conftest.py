@@ -34,7 +34,7 @@ def base_env(**extra):
     env["PLAN_ARTIFACT_DIR"] = str(FAKE_PA)
     env["CODEX_COMPANION"] = str(FAKE_COMPANION)
     for k in ("FAKE_CODEX_READY", "FAKE_CODEX_MODE", "FAKE_CODEX_RESULT", "FAKE_CODEX_ARGV",
-              "FAKE_CODEX_PID", "CODEX_REVIEW_TIMEOUT"):
+              "FAKE_CODEX_PID", "FAKE_CODEX_GAPS", "CODEX_REVIEW_TIMEOUT"):
         env.pop(k, None)
     for k, v in extra.items():
         if v is None:
