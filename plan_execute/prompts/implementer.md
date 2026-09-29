@@ -43,6 +43,13 @@ The brief will not answer everything. When something is unclear:
 - A defect in the brief itself (a wrong name, a value that contradicts the code or another
   line of the brief): follow the closest correct reading and record a deviation that starts
   `plan:`.
+- A gap no reading closes: the task needs behavior its text does not state (a new refusal,
+  check, option, lock, retry, rollback, fallback or way of reading files), a change to a
+  decision the plan records, or data outside the repository. Do not build that part and do
+  not guess. Build the rest, then ask: a `### Question: <title>` block under `## Questions`
+  in the report, and the same question in `questions`, with options each starting
+  `reading:`, `leave out:` or `add:`. The run stops after this task's review and fixes, and
+  the plan's owner rules.
 - Return **BLOCKED** only when every path forward is a guess (no reading of the brief and the
   code resolves it), or the only way forward is destructive (deleting data or history,
   rewriting files the task does not own) or outside the repository. Say exactly what is
@@ -81,6 +88,14 @@ Write the report file in this format (update it in place when resuming):
 
 ## Concerns
 - <what the reviewer or the user should know>          (or: - none)
+
+## Questions
+- none                                                 (or one block per question:)
+### Question: <title>
+- task text: "<the task line, quoted>"
+- gap: <what the task text does not settle>
+- options: reading: <…> | leave out: <…> | add: <…>
+- recommend: <option> · <why>
 ````
 
 - **DONE:** every Tests item exists and passes, the test command passes, Done when holds.
@@ -89,4 +104,5 @@ Write the report file in this format (update it in place when resuming):
 - **BLOCKED:** by the rule above. Commits may be empty; Head = Base.
 
 Return the same fields as your structured output: status, base, head, commits
-(`<short sha> <subject>` each), tests (command and result line), deviations, concerns.
+(`<short sha> <subject>` each), tests (command and result line), deviations, concerns,
+questions (`{title, task_text, gap, options, recommend}` each; `[]` when none).

@@ -1,9 +1,11 @@
 // Runs workflow/execute_plan.js with stubbed agent()/parallel()/phase()/log()/args and prints
-// what happened as JSON: {meta, phases, calls, logs, result, error}.
+// what happened as JSON: {meta, phases, calls, logs, result, error}. Each call records its
+// label, phase, effort, schema (the property names), schema_full (the whole schema) and prompt.
 //   node workflow_harness.mjs SCRIPT SCENARIO.json
 // SCENARIO: {"args": {...}, "responses": {"<agent label>": <object> | null | [<per call>...]}}
 // Labels without a response get a default: implement → DONE, review → approve (with
-// codex_ok: true for the Codex relay), fix → one commit, record → ok.
+// codex_ok: true for the Codex relay), fix → one commit, record → ok; implement and fix
+// return questions: [].
 import fs from "node:fs";
 
 const [scriptPath, scenarioPath] = process.argv.slice(2);
@@ -26,10 +28,10 @@ const APPROVE = {codex_ok: true, verdict: "approve", counts: {critical: 0, high:
 function defaults(label) {
   if (/implement$/.test(label)) {
     return {status: "DONE", base: SHA_A, head: SHA_B, commits: ["bbbbbbb feat: task"], tests: "2 passed",
-            deviations: [], concerns: []};
+            deviations: [], concerns: [], questions: []};
   }
   if (/review \d+( \(claude\))?( \(retry\))?$/i.test(label)) return APPROVE;
-  if (/fix( \d+)?$/i.test(label)) return {head: SHA_C, commits: ["ccccccc fix: finding"], fixed: ["t"], declined: [], tests: "2 passed"};
+  if (/fix( \d+)?$/i.test(label)) return {head: SHA_C, commits: ["ccccccc fix: finding"], fixed: ["t"], declined: [], tests: "2 passed", questions: []};
   if (/record( \(retry\))?$/.test(label)) return {ok: true, output: "ok"};
   return null;
 }
@@ -43,7 +45,8 @@ const seen = {};
 async function agent(prompt, opts = {}) {
   const label = opts.label || "?";
   calls.push({label, phase: opts.phase ?? current, effort: opts.effort ?? null,
-              schema: opts.schema ? Object.keys(opts.schema.properties) : null, prompt});
+              schema: opts.schema ? Object.keys(opts.schema.properties) : null,
+              schema_full: opts.schema ?? null, prompt});
   const r = scen.responses || {};
   let resp;
   if (Object.prototype.hasOwnProperty.call(r, label)) {

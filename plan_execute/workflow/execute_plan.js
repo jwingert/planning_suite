@@ -80,6 +80,19 @@ const RULES = [
   'Do not start subagents; do all the work yourself.',
 ].map((r) => '- ' + r).join('\n')
 
+const QUESTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'the gap in 12 words or fewer' },
+    task_text: { type: 'string', description: 'the task line the gap is in, quoted' },
+    gap: { type: 'string', description: 'what the task text does not settle' },
+    options: { type: 'array', items: { type: 'string' }, description: 'each starting "reading:", "leave out:" or "add:"' },
+    recommend: { type: 'string', description: 'the option you recommend, and why' },
+  },
+  required: ['title', 'task_text', 'gap', 'options', 'recommend'],
+}
+const QUESTIONS = { type: 'array', items: QUESTION_SCHEMA, description: 'gaps left for a ruling; [] when none' }
+
 const IMPL_SCHEMA = {
   type: 'object',
   properties: {
@@ -90,8 +103,9 @@ const IMPL_SCHEMA = {
     tests: { type: 'string', description: 'the test command you ran and its result line' },
     deviations: { type: 'array', items: { type: 'string' }, description: '"<what> · reason: <why>" each' },
     concerns: { type: 'array', items: { type: 'string' } },
+    questions: QUESTIONS,
   },
-  required: ['status', 'base', 'head', 'commits', 'tests', 'deviations', 'concerns'],
+  required: ['status', 'base', 'head', 'commits', 'tests', 'deviations', 'concerns', 'questions'],
 }
 
 const COUNTS = {
@@ -141,8 +155,9 @@ const FIX_SCHEMA = {
       },
     },
     tests: { type: 'string', description: 'the test command you ran and its result line' },
+    questions: QUESTIONS,
   },
-  required: ['head', 'commits', 'fixed', 'declined', 'tests'],
+  required: ['head', 'commits', 'fixed', 'declined', 'tests', 'questions'],
 }
 
 const RECORD_SCHEMA = {
@@ -189,7 +204,7 @@ function implementPrompt(t) {
     'Rules:',
     RULES,
     '',
-    'Return: status, base, head, commits, tests, deviations, concerns (as in your report).',
+    'Return: status, base, head, commits, tests, deviations, concerns, questions (as in your report; questions = [] when none).',
   ])
 }
 
@@ -272,12 +287,12 @@ function fixPrompt(scope, round, reviewPath, base) {
     '3. Findings to address: ' + reviewPath,
     '4. ' + spec + ' The changes under review: ' + code('git -C ' + A.repo + ' diff ' + base + '..HEAD') + '.',
     '5. ' + testLine((isTask ? 'task-' + t.n : 'final') + TAG + '-fix-' + round),
-    '6. Append a `## Fix round ' + round + '` section to ' + report + ' and one entry per declined finding to ' + declined + '.',
+    '6. Append a `## Fix round ' + round + '` section to ' + report + ' (a `### Question: <title>` block for each question you return) and one entry per declined finding to ' + declined + '.',
     '',
     'Rules:',
     RULES,
     '',
-    'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests.',
+    'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests, questions ([] when none).',
   ])
 }
 

@@ -226,6 +226,33 @@ def test_fixer_prompt_declines_a_plan_finding_that_needs_new_behavior():
         assert item in flat, item
 
 
+def test_implementer_prompt_asks_instead_of_guessing():
+    text = (SCRIPTS.parent / "prompts" / "implementer.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    items = ("Do not build that part and do not guess.",
+             "Build the rest, then ask: a `### Question: <title>` block under `## Questions` in the "
+             "report, and the same question in `questions`, with options each starting `reading:`, "
+             "`leave out:` or `add:`.",
+             "## Questions",
+             "questions (`{title, task_text, gap, options, recommend}` each; `[]` when none)")
+    found = [item for item in items if item in flat]
+    assert len(found) == 4, [item for item in items if item not in flat]
+
+
+def test_fixer_prompt_turns_a_plan_defect_decline_into_a_question():
+    text = (SCRIPTS.parent / "prompts" / "fixer.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    items = ("Every decline whose reason starts",
+             "is also a question",
+             "Finish every other finding first",
+             "- question: <finding title>",
+             "`plan defect: needs <mechanism>; left for the user`",
+             "`plan defect: needs <what>; left for the user`",
+             "`plan defect: <what>; left for the user`")
+    found = [item for item in items if item in flat]
+    assert len(found) == 7, [item for item in items if item not in flat]
+
+
 def dirty_findings(s):
     return [f for f in json.loads(s["out"].read_text())["findings"] if f["title"] == DIRTY_TITLE]
 

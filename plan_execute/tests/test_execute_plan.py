@@ -125,7 +125,31 @@ def test_implementer_prompt_names_every_path(tmp_path):
     assert "Do not start subagents" in p
     assert "never `git add -A`" in p and "Never merge, push" in p
     call = next(c for c in out["calls"] if c["label"] == "Task 2 · implement")
-    assert call["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns"]
+    assert call["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns",
+                              "questions"]
+
+
+def test_agents_return_questions(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    impl = next(c for c in out["calls"] if c["label"] == "Task 1 · implement")
+    fix = next(c for c in out["calls"] if c["label"] == "Task 1 · fix 1")
+    assert impl["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns",
+                              "questions"]
+    assert fix["schema"] == ["head", "commits", "fixed", "declined", "tests", "questions"]
+    for call in (impl, fix):
+        full = call["schema_full"]
+        assert full["properties"]["questions"]["items"]["required"] == [
+            "title", "task_text", "gap", "options", "recommend"]
+        assert full["required"][-1] == "questions"
+
+
+def test_prompts_ask_for_questions(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    assert prompt(out, "Task 1 · implement").endswith(
+        "concerns, questions (as in your report; questions = [] when none).")
+    fix = prompt(out, "Task 1 · fix 1")
+    assert "### Question: <title>" in fix
+    assert fix.endswith("tests, questions ([] when none).")
 
 
 def test_codex_review_prompt_and_effort(tmp_path):
