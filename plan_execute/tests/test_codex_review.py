@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import time
 
 import pytest
 
-from conftest import LEAN_PLAN, SCRIPTS, base_env, git, needs_node, run
+from conftest import LEAN_DECISIONS, LEAN_PLAN, SCRIPTS, SKILL, base_env, git, needs_node, run
 import codex_review
 
 pytestmark = needs_node
@@ -224,6 +225,34 @@ def test_fixer_prompt_declines_a_plan_finding_that_needs_new_behavior():
                  "is declined before you write any code, with the reason "
                  "`plan defect: needs <what>; left for the user`."):
         assert item in flat, item
+
+
+def test_implementer_prompt_asks_instead_of_guessing():
+    text = (SCRIPTS.parent / "prompts" / "implementer.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    items = ("Do not build that part and do not guess.",
+             "Build the rest, then ask: a `### Question: <title>` block under `## Questions` in the "
+             "report, and the same question in `questions`, with options each starting `reading:`, "
+             "`leave out:` or `add:`.",
+             "## Questions",
+             "questions (`{title, task_text, gap, options, recommend}` each; `[]` when none)")
+    found = [item for item in items if item in flat]
+    assert len(found) == 4, [item for item in items if item not in flat]
+
+
+def test_fixer_prompt_turns_a_plan_defect_decline_into_a_question():
+    text = (SCRIPTS.parent / "prompts" / "fixer.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    items = ("Every decline whose reason starts `plan defect` is also a question: return it in "
+             "`questions`",
+             "is also a question",
+             "Finish every other finding first",
+             "- question: <finding title>",
+             "`plan defect: needs <mechanism>; left for the user`",
+             "`plan defect: needs <what>; left for the user`",
+             "`plan defect: <what>; left for the user`")
+    found = [item for item in items if item in flat]
+    assert len(found) == 7, [item for item in items if item not in flat]
 
 
 def dirty_findings(s):
@@ -688,3 +717,222 @@ def test_companion_falls_back_to_home_when_config_dir_has_none(tmp_path, monkeyp
 def test_env_companion_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_COMPANION", str(tmp_path / "mine.mjs"))
     assert codex_review.find_companion() == tmp_path / "mine.mjs"
+
+
+# --gaps: a read-only Codex check of a plan before its first publish.
+GAP_REVIEW = SKILL.parent / "plan_artifact" / "references" / "gap_review.md"
+SPEC = SKILL.parent / "SPEC.md"
+GAPS_USAGE = ("codex_review.py --gaps --repo REPO --plan PLAN --checklist FILE --out OUT.json "
+              "[--decisions FILE] [--model M] [--timeout SECONDS]")
+READING = {"kind": "reading", "title": "one", "task": 1, "task_text": "t", "gap": "g",
+           "options": ["reading: a"], "recommend": "reading: a"}
+
+
+@pytest.fixture
+def gctx(repo, tmp_path):
+    return {"repo": repo, "argv": tmp_path / "argv.json", "out": tmp_path / "gaps.json",
+            "tmp": tmp_path}
+
+
+def gap_run(s, *extra, **env):
+    env.setdefault("FAKE_CODEX_ARGV", s["argv"])
+    return run("codex_review.py", "--gaps", "--repo", s["repo"], "--plan", LEAN_PLAN,
+               "--checklist", GAP_REVIEW, "--out", s["out"], *extra, env=base_env(**env))
+
+
+def gaps_text(s, text):
+    path = s["tmp"] / "gaps_answer.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_gaps_writes_findings_and_prints_counts(gctx):
+    s = gctx
+    res = gap_run(s)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "2 gaps · 1 reading · 1 decision"
+    findings = json.loads(s["out"].read_text())["findings"]
+    assert findings[0]["title"] == "plan: to_f name differs between Do and Tests"
+    assert findings[1]["title"] == "plan: parser has no rule for empty input"
+    assert findings[0]["options"] == ["reading: use to_f"] and findings[1]["task"] == 2
+    for f in findings:
+        assert list(f) == list(codex_review.GAP_KEYS)
+    assert (s["tmp"] / "gaps.codex.json").is_file()
+
+
+def test_gaps_runs_a_read_only_task_with_a_prompt_file(gctx):
+    s = gctx
+    assert gap_run(s).returncode == 0
+    argv = received(s)
+    assert argv == ["task", "--json", "--cwd", str(s["repo"].resolve()), "--prompt-file",
+                    str(s["tmp"] / "gaps.prompt.md")]
+    assert gap_run(s, "--model", "m").returncode == 0
+    argv = received(s)
+    assert argv[-2:] == ["--model", "m"]
+    assert argv.count("--write") == 0
+
+
+def test_gap_review_sections_reach_the_prompt(gctx):
+    s = gctx
+    res = gap_run(s, "--decisions", LEAN_DECISIONS)
+    assert res.returncode == 0, res.stderr
+    prompt = (s["tmp"] / "gaps.prompt.md").read_text(encoding="utf-8")
+    text = GAP_REVIEW.read_text(encoding="utf-8")
+    # Expected values are cut from the file by plain string slicing and the frame is the
+    # brief's wording, so neither comes from the code under test.
+    frame = ("Check the plan below before anyone implements it. Read the code it names in this "
+             "repository; change nothing and do not run the test command. A gap is a place where "
+             "an implementer following one task's text would have to guess, or would need "
+             "behavior the plan does not state. Use the checklist, report each gap once in the "
+             "output format, and answer with nothing else.")
+    checklist = text[text.index("## Checklist"):text.index("## Output")].rstrip()
+    output = text[text.index("## Output"):text.index("## After the check")].rstrip()
+    assert prompt.startswith(frame + "\n\n" + checklist + "\n\n" + output + "\n\n")
+    assert "   does, or that it may fail loudly for a rerun." in checklist
+    assert "  the gap needs new behavior" in output
+    assert "Decisions file:\n" + LEAN_DECISIONS.read_text(encoding="utf-8") in prompt
+    assert "Plan:\n" in prompt and "### Task 1" in prompt
+    assert prompt.count("## Run it") == 0 and prompt.count("## Plan View") == 0
+
+
+def test_gap_review_output_names_every_key():
+    text = GAP_REVIEW.read_text(encoding="utf-8")
+    output = "\n".join(codex_review.md_sections(text, ("Output",)))
+    for key in codex_review.GAP_KEYS:
+        assert "`%s`" % key in output, key
+    for prefix in ("reading:", "leave out:", "add:"):
+        assert prefix in output, prefix
+    checklist = codex_review.md_sections(text, ("Checklist",))
+    assert len([ln for ln in checklist if re.match(r"\d+\. ", ln)]) == 9
+    assert "--gaps" in "\n".join(codex_review.md_sections(text, ("Run it",)))
+
+
+def test_gaps_prose_answer_exits_3(gctx):
+    s = gctx
+    res = gap_run(s, FAKE_CODEX_MODE="noresult")
+    assert res.returncode == 3
+    assert not s["out"].exists()
+    raw = s["tmp"] / "gaps.json.raw.txt"
+    assert "described in prose" in raw.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("finding", [
+    dict(READING, kind="style"), dict(READING, title="  "), dict(READING, task="2"),
+    dict(READING, task=True), "a finding as prose"],
+    ids=["kind", "title", "task-str", "task-bool", "string"])
+def test_gaps_invalid_finding_exits_3(gctx, finding):
+    s = gctx
+    answer = gaps_text(s, json.dumps({"findings": [finding]}))
+    res = gap_run(s, FAKE_CODEX_GAPS=answer)
+    assert res.returncode == 3
+    assert not s["out"].exists()
+
+
+def test_gaps_findings_are_cleaned(gctx):
+    s = gctx
+    one = dict(READING, title="x", options=["reading: a", 3, None])
+    two = {"kind": "decision", "title": "plan: y", "task": None, "options": "add: b"}
+    res = gap_run(s, FAKE_CODEX_GAPS=gaps_text(s, json.dumps({"findings": [one, two]})))
+    assert res.returncode == 0, res.stderr
+    findings = json.loads(s["out"].read_text())["findings"]
+    assert findings[0]["title"] == "plan: x" and findings[1]["title"] == "plan: y"
+    assert findings[0]["options"] == ["reading: a"]
+    assert findings[1]["options"] == []
+    assert findings[1]["gap"] == "" and findings[1]["task"] is None
+    assert list(findings[1]) == list(codex_review.GAP_KEYS)
+
+
+def test_gaps_first_json_object_wins(gctx):
+    s = gctx
+    two = dict(READING, title="two")
+    raw = 'see {"note": 1} then %s and %s' % (json.dumps({"findings": [READING]}),
+                                              json.dumps({"findings": [READING, two]}))
+    res = gap_run(s, FAKE_CODEX_GAPS=gaps_text(s, raw))
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "1 gaps · 1 reading · 0 decision"
+    assert len(json.loads(s["out"].read_text())["findings"]) == 1
+
+
+@pytest.mark.parametrize("flag", ["--base", "--brief", "--context", "--declined", "--effort"])
+def test_gaps_refuses_review_flags(gctx, flag):
+    s = gctx
+    value = {"--base": "abc123", "--effort": "high"}.get(flag, str(GAP_REVIEW))
+    res = gap_run(s, flag, value)
+    assert res.returncode == 2
+    assert "--gaps does not take" in res.stderr and flag in res.stderr
+
+
+@pytest.mark.parametrize("extra", [["--check", "--base", "abc123"], ["--base", ""],
+                                   ["--effort", "high", "--check"]])
+def test_gaps_refuses_review_flags_with_check_or_empty_value(gctx, extra):
+    s = gctx
+    res = gap_run(s, *extra)
+    assert res.returncode == 2
+    flag = [f for f in extra if f.startswith("--") and f != "--check"][0]
+    assert "--gaps does not take " + flag in res.stderr
+
+
+def test_checklist_empty_or_with_check_needs_gaps(ctx):
+    s = ctx
+    for extra in (["--checklist", ""], ["--check", "--decisions", str(GAP_REVIEW)]):
+        res = review(s, "--brief", s["brief"], *extra)
+        assert res.returncode == 2, extra
+        assert "needs --gaps" in res.stderr, extra
+
+
+def test_review_flags_need_gaps(ctx):
+    s = ctx
+    res = review(s, "--brief", s["brief"], "--checklist", GAP_REVIEW)
+    assert res.returncode == 2
+    assert "--checklist needs --gaps" in res.stderr
+
+
+def test_gaps_missing_flags_exit_2(gctx):
+    s = gctx
+    res = run("codex_review.py", "--gaps", "--repo", s["repo"], "--out", s["tmp"] / "g.json")
+    assert res.returncode == 2
+    assert "missing --plan, --checklist" in res.stderr
+
+
+def test_gaps_with_check_still_validates_and_runs_the_gap_check(gctx):
+    s = gctx
+    res = run("codex_review.py", "--gaps", "--check", "--repo", s["repo"], "--out", s["out"])
+    assert res.returncode == 2
+    assert "missing --plan, --checklist" in res.stderr
+    res = gap_run(s, "--check")
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "2 gaps · 1 reading · 1 decision"
+    assert len(json.loads(s["out"].read_text())["findings"]) == 2
+
+
+def test_gaps_empty_decisions_exits_1_before_the_companion(gctx):
+    s = gctx
+    res = gap_run(s, "--decisions", "")
+    assert res.returncode == 1
+    assert "decisions file not found" in res.stderr
+    assert not s["argv"].exists() and not s["out"].exists()
+
+
+def test_gaps_checklist_without_sections_exits_1(gctx):
+    s = gctx
+    checklist = s["tmp"] / "checklist.md"
+    checklist.write_text("## Checklist\n1. x\n", encoding="utf-8")
+    res = run("codex_review.py", "--gaps", "--repo", s["repo"], "--plan", LEAN_PLAN,
+              "--checklist", checklist, "--out", s["out"])
+    assert res.returncode == 1
+    assert "needs a ## Checklist and a ## Output section" in res.stderr
+
+
+def test_gaps_timeout_exits_3(gctx):
+    s = gctx
+    t0 = time.time()
+    res = gap_run(s, "--timeout", "1", FAKE_CODEX_MODE="slow")
+    assert res.returncode == 3
+    assert time.time() - t0 < 20
+    raw = s["tmp"] / "gaps.json.raw.txt"
+    assert raw.read_text(encoding="utf-8").startswith("exit: timeout")
+
+
+def test_spec_names_the_gaps_mode():
+    spec = " ".join(SPEC.read_text(encoding="utf-8").split())
+    assert spec.count(GAPS_USAGE) == 1

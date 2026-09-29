@@ -89,14 +89,14 @@ for `python3` (setup: `<skill>/scripts/measure/README.md`).
    ```
    - `--lint` → 0 errors (exit 0). Body flags do not block; fix every one that is not intended.
    - REV = the commit the plan starts from (`git -C REPO rev-parse HEAD` while planning).
-   - measure_page → last line `PASS n/N` with n = N; failures listed in `OUTDIR/measure.md`.
-     Over a limit → cut or split, never raise. Run one measure_page at a time (shared browser
-     profile).
-   - measure_page cannot run (exit 1 or 2, no `PASS` line) → fix the setup if you can; else
-     write `measure not run: <why>` in the handoff and take the desktop 1280×900 and phone
-     390×844 first-screen shots with the same Chromium (`scripts/measure/README.md`,
-     "Fallback"). No Chromium → `first screen not checked: <why>` in the handoff. Never claim
-     it passed.
+   - measure_page → last line `PASS n/N` with n = N; failures listed in `OUTDIR/measure.md`. Over a
+     limit → cut or split, never raise. Run one measure_page at a time (shared browser profile).
+   - measure_page cannot run (exit 1 or 2, no `PASS` line) → fix the setup if you can; else write
+     `measure not run: <why>` in the handoff and take the desktop 1280×900 and phone 390×844
+     first-screen shots with the same Chromium (`scripts/measure/README.md`, "Fallback"). No
+     Chromium → `first screen not checked: <why>` in the handoff. Never claim it passed.
+   - Before the first publish: the gap check (`references/gap_review.md`), Codex else a Claude
+     agent. A `reading` finding → fix the plan text; a `decision` → an Open item (step 1).
 5. **Publish** PAGE privately with the Artifact tool, as rendered (the renderer emits the page
    contract). First publish: `icon` `checklist`, `description` = the Goal line. Then add
    `**View:** <url>` to the plan header (it does not change `sha8`). After every plan edit,

@@ -80,6 +80,19 @@ const RULES = [
   'Do not start subagents; do all the work yourself.',
 ].map((r) => '- ' + r).join('\n')
 
+const QUESTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', minLength: 1, pattern: '\\S', description: 'the gap in 12 words or fewer; never blank' },
+    task_text: { type: 'string', description: 'the task line the gap is in, quoted' },
+    gap: { type: 'string', description: 'what the task text does not settle' },
+    options: { type: 'array', items: { type: 'string' }, description: 'each starting "reading:", "leave out:" or "add:"' },
+    recommend: { type: 'string', description: 'the option you recommend, and why' },
+  },
+  required: ['title', 'task_text', 'gap', 'options', 'recommend'],
+}
+const QUESTIONS = { type: 'array', items: QUESTION_SCHEMA, description: 'gaps left for a ruling; [] when none' }
+
 const IMPL_SCHEMA = {
   type: 'object',
   properties: {
@@ -90,8 +103,9 @@ const IMPL_SCHEMA = {
     tests: { type: 'string', description: 'the test command you ran and its result line' },
     deviations: { type: 'array', items: { type: 'string' }, description: '"<what> · reason: <why>" each' },
     concerns: { type: 'array', items: { type: 'string' } },
+    questions: QUESTIONS,
   },
-  required: ['status', 'base', 'head', 'commits', 'tests', 'deviations', 'concerns'],
+  required: ['status', 'base', 'head', 'commits', 'tests', 'deviations', 'concerns', 'questions'],
 }
 
 const COUNTS = {
@@ -141,8 +155,9 @@ const FIX_SCHEMA = {
       },
     },
     tests: { type: 'string', description: 'the test command you ran and its result line' },
+    questions: QUESTIONS,
   },
-  required: ['head', 'commits', 'fixed', 'declined', 'tests'],
+  required: ['head', 'commits', 'fixed', 'declined', 'tests', 'questions'],
 }
 
 const RECORD_SCHEMA = {
@@ -189,7 +204,7 @@ function implementPrompt(t) {
     'Rules:',
     RULES,
     '',
-    'Return: status, base, head, commits, tests, deviations, concerns (as in your report).',
+    'Return: status, base, head, commits, tests, deviations, concerns, questions (as in your report; questions = [] when none).',
   ])
 }
 
@@ -272,12 +287,12 @@ function fixPrompt(scope, round, reviewPath, base) {
     '3. Findings to address: ' + reviewPath,
     '4. ' + spec + ' The changes under review: ' + code('git -C ' + A.repo + ' diff ' + base + '..HEAD') + '.',
     '5. ' + testLine((isTask ? 'task-' + t.n : 'final') + TAG + '-fix-' + round),
-    '6. Append a `## Fix round ' + round + '` section to ' + report + ' and one entry per declined finding to ' + declined + '.',
+    '6. Append a `## Fix round ' + round + '` section to ' + report + ' (a `### Question: <title>` block for each question you return) and one entry per declined finding to ' + declined + '.',
     '',
     'Rules:',
     RULES,
     '',
-    'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests.',
+    'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests, questions ([] when none).',
   ])
 }
 
@@ -298,6 +313,37 @@ async function record(cmds, label, ph) {
   if (!r) r = await agent(recordPrompt(cmds), { ...opts, label: label + ' (retry)' })
   if (!r || !r.ok) log(label + ': progress not recorded (' + (r ? words(r.output, 20) : 'no result') + ')')
   return r
+}
+
+// Keeps every question an agent returns, whatever its shape. QUESTION_SCHEMA refuses a blank title,
+// so the 'untitled question' fallback only covers output that bypassed the schema.
+function asked(list, from, n) {
+  const items = Array.isArray(list) ? list : (list === undefined || list === null ? [] : [list])
+  return items.map((x) => {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x : { title: String(x) }
+    const opts = Array.isArray(o.options) ? o.options : (o.options ? [o.options] : [])
+    return {
+      task: n, from, title: o.title ? String(o.title) : 'untitled question',
+      task_text: String(o.task_text || ''), gap: String(o.gap || ''),
+      options: opts.map(String), recommend: String(o.recommend || ''),
+    }
+  })
+}
+
+// A question with the same title as an earlier one is dropped.
+function addNew(qs, more) {
+  for (const x of more) {
+    if (!qs.some((y) => y.title === x.title)) qs.push(x)
+  }
+}
+
+// A `plan defect` decline the fixer returned without a question becomes one.
+function planDefects(fx, qs, n) {
+  for (const d of Array.isArray(fx.declined) ? fx.declined : []) {
+    if (!d || !String(d.reason || '').trim().startsWith('plan defect')) continue
+    if (qs.some((x) => x.title === String(d.title))) continue
+    qs.push({ task: n, from: 'fixer', title: String(d.title), task_text: '', gap: String(d.reason), options: [], recommend: '' })
+  }
 }
 
 // Codex (a low-effort relay) first when it is the reviewer; the Claude reviewer, at the default
@@ -333,6 +379,7 @@ function outcome(rv) {
 
 phase('Tasks')
 const results = []
+const questions = []
 let stoppedAt = null
 let lastHead = null
 
@@ -345,6 +392,8 @@ for (const t of A.tasks) {
   if (late.length) log('Task ' + t.n + ' depends on Task ' + late.join(', Task ') + ', which is not done')
 
   const impl = await agent(implementPrompt(t), withEffort({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }, EXEC_EFFORT))
+  const qs = []
+  qs.push(...asked(impl && impl.questions, 'implementer', t.n))
   if (!impl || impl.status === 'BLOCKED') {
     const why = impl ? words((impl.concerns || [])[0] || (impl.deviations || [])[0] || 'see report', 10) : 'implementer returned no result'
     await record([
@@ -352,6 +401,7 @@ for (const t of A.tasks) {
       PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' blocked'),
     ], 'Task ' + t.n + ' · record', 'Tasks')
     results.push({ n: t.n, state: 'blocked', commits: impl ? impl.commits : [], verdict: null, counts: null, rounds: 0, note: why })
+    questions.push(...qs)
     stoppedAt = t.n
     log('Task ' + t.n + ' blocked: ' + why + ' · run stopped')
     break
@@ -374,6 +424,8 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
+    addNew(qs, asked(fx.questions, 'fixer', t.n))
+    planDefects(fx, qs, t.n)
     if (isSha(fx.head)) head = fx.head.trim()
     commits.push(...(fx.commits || []))
     const next = await runReview({ kind: 'task', task: t }, round + 1, base, head, 'Tasks', 'Task ' + t.n + ' · review ' + (round + 1))
@@ -386,21 +438,29 @@ for (const t of A.tasks) {
   }
 
   const end = failNote ? { state: 'failed', note: failNote } : outcome(rv)
+  let state = end.state
+  let note = end.note
+  if (state === 'done' && qs.length > 0) {
+    state = 'question'
+    note = qs.length + ' question' + (qs.length === 1 ? '' : 's') + ' · ' + end.note
+  }
   const sha = short(head)
   const cmds = [
-    PROGRESS + ' --task ' + t.n + ' --state ' + end.state + (sha ? ' --commit ' + sha : '') +
-      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(end.note),
+    PROGRESS + ' --task ' + t.n + ' --state ' + state + (sha ? ' --commit ' + sha : '') +
+      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(note),
   ]
-  if (end.state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
+  if (state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
+  if (state === 'question') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' questions'))
   await record(cmds, 'Task ' + t.n + ' · record', 'Tasks')
   results.push({
-    n: t.n, state: end.state, commits, verdict: rv ? rv.verdict : null, counts: rv ? rv.counts : null,
-    rounds: round, note: end.note,
+    n: t.n, state, commits, verdict: rv ? rv.verdict : null, counts: rv ? rv.counts : null,
+    rounds: round, note,
   })
+  questions.push(...qs)
   lastHead = head
-  log('Task ' + t.n + ' ' + end.state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
+  log('Task ' + t.n + ' ' + state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
     ' · ' + round + ' fix round' + (round === 1 ? '' : 's') + (failNote ? ' · ' + failNote : ''))
-  if (end.state === 'failed') {
+  if (state === 'failed' || state === 'question') {
     stoppedAt = t.n
     log('Run stopped at Task ' + t.n)
     break
@@ -408,7 +468,7 @@ for (const t of A.tasks) {
 }
 
 if (stoppedAt !== null) {
-  return { tasks: results, final: null, stopped_at: stoppedAt }
+  return { tasks: results, final: null, stopped_at: stoppedAt, questions }
 }
 
 // ------------------------------------------------------------------ final review
@@ -423,6 +483,9 @@ if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts)
   finalRounds = 1
   const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
   if (fx) {
+    const fq = asked(fx.questions, 'fixer', null)
+    planDefects(fx, fq, null)
+    questions.push(...fq)
     if (isSha(fx.head)) head = fx.head.trim()
     const again = await runReview(FINAL, 2, A.base, head, 'Final review', 'Final review 2')
     if (again) finalRv = again
@@ -441,4 +504,4 @@ log(finalNote)
 
 const final = finalRv ? { verdict: finalRv.verdict, counts: finalRv.counts, rounds: finalRounds } : null
 if (final && stale) final.note = stale
-return { tasks: results, final, stopped_at: null }
+return { tasks: results, final, stopped_at: null, questions }

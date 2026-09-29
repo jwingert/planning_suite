@@ -22,7 +22,7 @@ Write `<plans>/<plan-stem>.retro.md` next to the plan:
 # <plan title> · retro
 
 **Plan:** `<plan file name>` · **Branch:** <branch> · **Base:** <sha7> → **Head:** <sha7>
-**Tasks:** N · <d> done · <f> failed · <b> blocked · **Final review:** <verdict> · open c/h/m/l
+**Tasks:** N · <d> done · <f> failed · <b> blocked · <q> question · **Final review:** <verdict> · open c/h/m/l
 
 ## Tasks
 ### Task N · <title> · <state>
@@ -37,6 +37,9 @@ Write `<plans>/<plan-stem>.retro.md` next to the plan:
 ## Final review
 - <each open finding: severity, title, file:line>
 
+## Rulings
+- Task N · <title> · ruled by <orchestrator|user>: <ruling>
+
 ## Lessons
 - <rule> · added | duplicate of "<existing rule>" | not general
 ````
@@ -45,8 +48,9 @@ Keep each bullet to one line. Write "none" rather than dropping a field.
 
 ## Distil lessons
 
-Look for what a better plan would have prevented: `plan:` findings, deviations, BLOCKED
-causes, findings that needed fix rounds, the same finding kind on several tasks.
+Look for what a better plan would have prevented: `plan:` findings, questions and their
+rulings, deviations, BLOCKED causes, findings that needed fix rounds, the same finding kind
+on several tasks.
 
 Write at most 5 rules. Each rule:
 - applies to future plans in general, not only to this codebase's details;

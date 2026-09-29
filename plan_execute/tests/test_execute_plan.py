@@ -125,7 +125,53 @@ def test_implementer_prompt_names_every_path(tmp_path):
     assert "Do not start subagents" in p
     assert "never `git add -A`" in p and "Never merge, push" in p
     call = next(c for c in out["calls"] if c["label"] == "Task 2 · implement")
-    assert call["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns"]
+    assert call["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns",
+                              "questions"]
+
+
+def test_agents_return_questions(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    impl = next(c for c in out["calls"] if c["label"] == "Task 1 · implement")
+    fix = next(c for c in out["calls"] if c["label"] == "Task 1 · fix 1")
+    assert impl["schema"] == ["status", "base", "head", "commits", "tests", "deviations", "concerns",
+                              "questions"]
+    assert fix["schema"] == ["head", "commits", "fixed", "declined", "tests", "questions"]
+    for call in (impl, fix):
+        full = call["schema_full"]
+        assert full["properties"]["questions"]["items"]["required"] == [
+            "title", "task_text", "gap", "options", "recommend"]
+        assert full["required"][-1] == "questions"
+        questions = full["properties"]["questions"]
+        assert questions["type"] == "array"
+        item = questions["items"]
+        assert item["type"] == "object"
+        assert list(item["properties"]) == ["title", "task_text", "gap", "options", "recommend"]
+        assert {k: v["type"] for k, v in item["properties"].items()} == {
+            "title": "string", "task_text": "string", "gap": "string", "options": "array",
+            "recommend": "string"}
+        assert item["properties"]["options"]["items"] == {"type": "string"}
+
+
+def test_question_titles_may_not_be_blank(tmp_path):
+    # Two blank titles would share the 'untitled question' fallback and the second would be
+    # dropped as a duplicate, so the schema refuses them and the agent must name its gap.
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    for label in ("Task 1 · implement", "Task 1 · fix 1"):
+        call = next(c for c in out["calls"] if c["label"] == label)
+        title = call["schema_full"]["properties"]["questions"]["items"]["properties"]["title"]
+        assert title["minLength"] == 1
+        assert title["pattern"] == "\\S"
+        assert [bool(re.search(title["pattern"], s)) for s in ("", " ", "\t\n", "a gap")] == [
+            False, False, False, True]
+
+
+def test_prompts_ask_for_questions(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    assert prompt(out, "Task 1 · implement").endswith(
+        "concerns, questions (as in your report; questions = [] when none).")
+    fix = prompt(out, "Task 1 · fix 1")
+    assert "### Question: <title>" in fix
+    assert fix.endswith("tests, questions ([] when none).")
 
 
 def test_codex_review_prompt_and_effort(tmp_path):
@@ -469,3 +515,226 @@ def test_every_agent_runs_the_tests_detached_into_its_own_log(tmp_path):
         assert "`%s start %s`" % (run_tests, path) in p, label
         assert "`%s wait %s`" % (run_tests, path) in p, label
         assert "`python -m pytest tests -q`" in p and "Never wait by ending your turn" in p, label
+
+
+Q = {"title": "plan: empty input has no rule", "task_text": "parse(s) returns a unit",
+     "gap": "the text names no rule for an empty string",
+     "options": ["leave out: empty input stays unhandled", "add: raise ValueError"],
+     "recommend": "leave out: no caller passes one"}
+
+
+def impl(**over):
+    r = {"status": "DONE", "base": "a" * 40, "head": "b" * 40, "commits": ["bbbbbbb feat: task"],
+         "tests": "2 passed", "deviations": [], "concerns": [], "questions": []}
+    r.update(over)
+    return r
+
+
+def fix(**over):
+    r = {"head": "c" * 40, "commits": ["ccccccc fix: finding"], "fixed": ["t"], "declined": [],
+         "tests": "2 passed", "questions": []}
+    r.update(over)
+    return r
+
+
+DEFECT = {"title": "plan: needs a lock", "reason": "plan defect: needs a lock; left for the user"}
+
+
+def test_implementer_question_stops_the_run_after_review(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[Q])})
+    assert labels(out) == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · record"]
+    rec = prompt(out, "Task 1 · record")
+    assert "--task 1 --state question" in rec
+    assert "--run --state run_stopped --note 'Task 1 questions'" in rec
+    r = out["result"]
+    assert r["stopped_at"] == 1
+    assert r["tasks"][0]["state"] == "question"
+    assert r["tasks"][0]["note"] == "1 question · approve"
+    assert r["questions"] == [dict(Q, task=1, **{"from": "implementer"})]
+    assert "Run stopped at Task 1" in out["logs"]
+
+
+def test_fixer_plan_defect_decline_becomes_a_question(tmp_path):
+    decline_only = fix(declined=[DEFECT])
+    del decline_only["questions"]
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": decline_only,
+                                        "Task 1 · review 2": review("approve")})
+    r = out["result"]
+    assert r["questions"] == [{"task": 1, "from": "fixer", "title": "plan: needs a lock",
+                               "task_text": "", "gap": "plan defect: needs a lock; left for the user",
+                               "options": [], "recommend": ""}]
+    assert r["tasks"][0]["state"] == "question"
+
+
+def test_fixer_question_is_not_duplicated_by_its_decline(tmp_path):
+    fq = {"title": "plan: needs a lock", "task_text": "t", "gap": "g",
+          "options": ["leave out: no lock"], "recommend": "r"}
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": fix(declined=[DEFECT], questions=[fq]),
+                                        "Task 1 · review 2": review("approve")})
+    qs = out["result"]["questions"]
+    assert len(qs) == 1
+    assert qs[0]["options"] == ["leave out: no lock"]
+
+
+def test_other_findings_are_fixed_before_the_stop(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=2),
+                                        "Task 1 · fix 1": fix(declined=[DEFECT]),
+                                        "Task 1 · review 2": review(m=1),
+                                        "Task 1 · review 3": review("approve")})
+    assert labels(out)[-3:] == ["Task 1 · fix 2", "Task 1 · review 3", "Task 1 · record"]
+    assert out["result"]["tasks"][0]["state"] == "question"
+    assert "Task 2 · implement" not in labels(out)
+
+
+def test_failed_task_keeps_failed_and_returns_its_questions(tmp_path):
+    high = review(h=1)
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[Q]),
+                                        "Task 1 · review 1": high, "Task 1 · review 2": high,
+                                        "Task 1 · review 3": high})
+    r = out["result"]
+    assert r["tasks"][0]["state"] == "failed"
+    rec = prompt(out, "Task 1 · record")
+    assert "--state failed" in rec and "'Task 1 failed review'" in rec
+    assert "--state question" not in rec
+    assert len(r["questions"]) == 1
+
+
+def test_blocked_implementer_questions_are_returned(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(status="BLOCKED", questions=[Q])})
+    r = out["result"]
+    assert r["tasks"][0]["state"] == "blocked"
+    assert labels(out) == ["Task 1 · implement", "Task 1 · record"]
+    assert r["questions"][0]["from"] == "implementer"
+
+
+def test_final_fixer_questions_come_back_with_run_done(tmp_path):
+    out = simulate(tmp_path, responses={"Final review 1": review(m=2),
+                                        "Final fix": fix(questions=[Q])})
+    r = out["result"]
+    assert r["stopped_at"] is None
+    assert r["questions"] == [dict(Q, task=None, **{"from": "fixer"})]
+    assert "--run --state run_done" in prompt(out, "Run · record")
+    assert set(r["final"]) == {"verdict", "counts", "rounds"}
+
+
+def test_final_fixer_plan_defect_decline_becomes_a_question(tmp_path):
+    out = simulate(tmp_path, responses={"Final review 1": review(m=2),
+                                        "Final fix": fix(declined=[DEFECT])})
+    r = out["result"]
+    assert r["stopped_at"] is None
+    assert r["questions"] == [{"task": None, "from": "fixer", "title": "plan: needs a lock",
+                               "task_text": "", "gap": "plan defect: needs a lock; left for the user",
+                               "options": [], "recommend": ""}]
+
+
+def test_a_run_without_questions_records_as_before(tmp_path):
+    out = simulate(tmp_path)
+    r = out["result"]
+    assert set(r) == {"tasks", "final", "stopped_at", "questions"}
+    assert r["questions"] == []
+    assert labels(out) == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · record",
+                           "Task 2 · implement", "Task 2 · review 1", "Task 2 · record",
+                           "Final review 1", "Run · record"]
+    assert sum("--state question" in c["prompt"] for c in out["calls"]) == 0
+    assert progress_cmds(out) == _baseline(0)
+
+
+def progress_cmds(out):
+    return [(c["label"], cmd) for c in out["calls"]
+            for cmd in re.findall(r"`([^`\n]*progress\.py[^`\n]*)`", c["prompt"])]
+
+
+PG = "python3 '/skills/plan_execute/scripts/progress.py' '%s' add " % RUN
+
+
+def _baseline(t1_rounds):
+    """Every progress command of a question-free run, as the script at a5580e8 generates them."""
+    rows = [("Task 1 · implement", PG + "--task 1 --state running --base-from '/r' --note 'implementing'"),
+            ("Task 1 · review 1", PG + "--task 1 --state review --findings-json '%s' --round 0"
+             " --commit bbbbbbb --note 'review 1'" % rv_path("task-1-r1.json"))]
+    head = "bbbbbbb"
+    if t1_rounds:
+        head = "ccccccc"
+        rows += [("Task 1 · fix 1", PG + "--task 1 --state fixing --round 1 --note 'fix round 1'"),
+                 ("Task 1 · review 2", PG + "--task 1 --state review --findings-json '%s' --round 1"
+                  " --commit ccccccc --note 'review 2'" % rv_path("task-1-r2.json"))]
+    rows += [
+        ("Task 1 · record", PG + "--task 1 --state done --commit %s --findings-json '%s' --round %d"
+         " --note 'approve'" % (head, rv_path("task-1-r%d.json" % (t1_rounds + 1)), t1_rounds)),
+        ("Task 2 · implement", PG + "--task 2 --state running --base-from '/r' --note 'implementing'"),
+        ("Task 2 · review 1", PG + "--task 2 --state review --findings-json '%s' --round 0"
+         " --commit bbbbbbb --note 'review 1'" % rv_path("task-2-r1.json")),
+        ("Task 2 · record", PG + "--task 2 --state done --commit bbbbbbb --findings-json '%s'"
+         " --round 0 --note 'approve'" % rv_path("task-2-r1.json")),
+        ("Final review 1", PG + "--run --state final_review --findings-json '%s'"
+         " --note 'final review 1'" % rv_path("final-r1.json")),
+        ("Run · record", PG + "--run --state run_done --note 'final: approve · open 0/0/0/0'"),
+    ]
+    return rows
+
+
+def test_a_fixed_run_without_questions_records_as_before(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1), "Task 1 · fix 1": fix(),
+                                        "Task 1 · review 2": review("approve")})
+    r = out["result"]
+    assert r["questions"] == [] and r["stopped_at"] is None
+    assert [(t["n"], t["state"], t["rounds"], t["note"]) for t in r["tasks"]] == [
+        (1, "done", 1, "approve"), (2, "done", 0, "approve")]
+    assert progress_cmds(out) == _baseline(1)
+
+
+def test_question_record_commands_run_against_progress_py(tmp_path):
+    run_dir = tmp_path / "run"
+    (run_dir / "reviews").mkdir(parents=True)
+    (run_dir / "run.json").write_text(json.dumps({"tasks": [{"n": 1}, {"n": 2}]}))
+    rv_file = run_dir / "reviews" / "task-1-r1.json"
+    rv_file.write_text(json.dumps({"verdict": "approve", "findings": []}))
+    a = run_args(skill_dir=str(SKILL), python=sys.executable, run_dir=str(run_dir))
+    out = simulate(tmp_path, a, responses={"Task 1 · implement": impl(questions=[Q]),
+                                           "Task 1 · review 1": review("approve", path=str(rv_file))})
+    assert out["error"] is None
+    cmds = re.findall(r"`([^`\n]+)`", prompt(out, "Task 1 · record"))
+    assert len(cmds) == 2
+    for c in cmds:
+        res = subprocess.run(["bash", "-c", c], capture_output=True, text=True, env=base_env())
+        assert res.returncode == 0, (c, res.stdout, res.stderr)
+    show = subprocess.run([sys.executable, str(SKILL / "scripts" / "progress.py"), str(run_dir),
+                           "summary", "--json"], capture_output=True, text=True)
+    assert show.returncode == 0, show.stderr
+    summ = json.loads(show.stdout)
+    assert summ["tasks"][0]["state"] == "question"
+    assert summ["run"]["state"] == "run_stopped"
+    assert summ["question"] == [1]
+
+
+def test_malformed_questions_are_kept(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(
+        questions=["plain text", {"gap": "g", "options": "add: x"}])})
+    r = out["result"]
+    assert r["questions"] == [
+        {"task": 1, "from": "implementer", "title": "plain text", "task_text": "", "gap": "",
+         "options": [], "recommend": ""},
+        {"task": 1, "from": "implementer", "title": "untitled question", "task_text": "", "gap": "g",
+         "options": ["add: x"], "recommend": ""}]
+    assert r["tasks"][0]["state"] == "question"
+
+
+def test_question_fields_are_coerced_with_string(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[
+        {"title": "t", "task_text": ["a", "b"], "gap": "g", "question": "extra field"}])})
+    qs = out["result"]["questions"]
+    assert qs == [{"task": 1, "from": "implementer", "title": "t", "task_text": "a,b", "gap": "g",
+                   "options": [], "recommend": ""}]
+
+
+def test_same_title_across_implementer_and_fixer_is_one_question(tmp_path):
+    same = {"title": "untitled question", "gap": "g"}
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[same]),
+                                        "Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": fix(questions=[same]),
+                                        "Task 1 · review 2": review("approve")})
+    qs = out["result"]["questions"]
+    assert [(q["from"], q["title"]) for q in qs] == [("implementer", "untitled question")]
+    assert out["result"]["tasks"][0]["note"] == "1 question · approve"

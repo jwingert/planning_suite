@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prepare (or resume) a run of an approved plan.
 
-  prepare_run.py PLAN [--repo REPO] [--base SHA] [--carry-over] [--json]
+  prepare_run.py PLAN [--repo REPO] [--base SHA] [--carry-over] [--questions-to orchestrator|user]
+                 [--json]
 
 Lints the plan, creates the run folder under the repository's git common dir
 (<git-common-dir>/plan_runs/<plan-stem>/), writes one brief per task, the plan context
@@ -19,6 +20,10 @@ worktree, branch or base.
 run from the old base, and carries over each done task whose brief is unchanged, whose
 commit is still on the branch and whose dependencies are carried over too. The first task
 that runs again keeps its recorded base when it had not finished.
+
+--questions-to names who rules on the questions a run returns; the mode is stored as run.json
+`questions_to` (default `orchestrator`). A resume without the flag keeps the stored mode; a
+carry-over inherits it.
 """
 import argparse
 import datetime
@@ -43,6 +48,7 @@ CONTEXT_SECTIONS = ("Global Constraints",)
 TASKS_HEAD = "## Tasks in this plan"
 GOAL_RULE = ("The Goal is delivered by all tasks together. Review this task against its brief; "
              "a `plan:` finding must name a gap that no listed task covers.")
+QUESTIONS_TO = ("orchestrator", "user")
 
 
 class RunError(Exception):
@@ -327,7 +333,7 @@ def carry_over(prev_dir: Path, run_dir: Path, run: dict, repo: Path) -> list:
 
 
 def new_run(plan: Path, sha8: str, text: str, repo: Path, branch: str, base: str,
-            run_dir: Path, tasks: list, reviewer: tuple) -> dict:
+            run_dir: Path, tasks: list, reviewer: tuple, questions_to: str) -> dict:
     return {
         "plan": str(plan),
         "plan_sha8": sha8,
@@ -338,6 +344,7 @@ def new_run(plan: Path, sha8: str, text: str, repo: Path, branch: str, base: str
         "test_command": test_command(text),
         "reviewer": reviewer[0],
         "companion": reviewer[1],
+        "questions_to": questions_to,
         "tasks": [{
             "n": t["n"],
             "title": t.get("title", ""),
@@ -353,8 +360,10 @@ def new_run(plan: Path, sha8: str, text: str, repo: Path, branch: str, base: str
     }
 
 
-def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False):
+def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False, questions_to=None):
     """Returns (run_json, info_lines). Raises RunError, or SystemExit(2) on a mismatch."""
+    if questions_to is not None and questions_to not in QUESTIONS_TO:
+        raise RunError("questions_to must be orchestrator or user, got %r" % questions_to)
     plan = Path(plan_arg).expanduser().resolve()
     if not plan.is_file():
         raise RunError("plan not found: %s" % plan)
@@ -394,6 +403,9 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False):
     refuse_dirty(repo, tasks)
 
     info = []
+    stored = (old or {}).get("questions_to")
+    stored = stored if stored in QUESTIONS_TO else None
+    mode = questions_to or stored or "orchestrator"
     if old is not None and old.get("plan_sha8") == sha8:
         run = old
         for sub in ("briefs", "reports", "reviews"):
@@ -408,6 +420,11 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False):
             changed = True
         if reviewer == "claude":
             info.append("reviewer: claude (Codex %s)" % why)
+        if "questions_to" not in run or run["questions_to"] != mode:
+            info.append("questions to: %s (was %s)"
+                        % (mode, run["questions_to"] if "questions_to" in run else "unset"))
+            run["questions_to"] = mode
+            changed = True
         attempt = attempt_of(run_dir)
         if run.get("attempt") != attempt:
             run["attempt"] = attempt
@@ -429,7 +446,7 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False):
         write_briefs(scripts, plan, run_dir, tasks)
         write_context(run_dir, text, tasks)
         reviewer = reviewer_now()
-        run = new_run(plan, sha8, text, repo, branch, base, run_dir, tasks, reviewer)
+        run = new_run(plan, sha8, text, repo, branch, base, run_dir, tasks, reviewer, mode)
         write_json(run_file, run)
         progress.append_event(run_dir, {
             "task": None, "state": "run_started", "base": run["base"],
@@ -453,13 +470,15 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False):
         info.append("done: %s" % " ".join(str(n) for n in summ["done"]))
     if summ["failed"] or summ["blocked"]:
         info.append("failed/blocked: %s" % " ".join(str(n) for n in summ["failed"] + summ["blocked"]))
+    if summ["question"]:
+        info.append("question: %s" % " ".join(str(n) for n in summ["question"]))
 
     if branch in ("main", "master"):
         info.append("warning: on %s; run here only with the user's consent" % branch)
 
-    summary = "%d tasks · %d done · reviewer %s · branch %s · base %s · test: %s" % (
+    summary = "%d tasks · %d done · reviewer %s · branch %s · base %s · questions to %s · test: %s" % (
         len(run["tasks"]), len(summ["done"]), run["reviewer"], run["branch"], run["base"][:7],
-        run["test_command"] or "none")
+        run["questions_to"], run["test_command"] or "none")
     return run, [str(run_dir), summary] + info
 
 
@@ -478,10 +497,13 @@ def main(argv=None) -> int:
     ap.add_argument("--carry-over", action="store_true",
                     help="the plan changed: start a new run from the old base, keeping done tasks "
                          "whose brief is unchanged")
+    ap.add_argument("--questions-to", choices=QUESTIONS_TO,
+                    help="who rules on the run's questions (default: the run's mode, else orchestrator)")
     ap.add_argument("--json", action="store_true", help="print run.json (other lines go to stderr)")
     args = ap.parse_args(argv)
     try:
-        run, lines = prepare(args.plan, args.repo, args.base, args.carry_over)
+        run, lines = prepare(args.plan, args.repo, args.base, args.carry_over,
+                            args.questions_to)
     except RunError as exc:
         sys.stderr.write("prepare_run.py: error: %s\n" % exc)
         return 1

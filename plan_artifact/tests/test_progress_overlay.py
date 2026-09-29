@@ -316,7 +316,7 @@ def test_run_level_counts():
     assert pr.updated == "2026-09-24T11:00:00Z"
     data = rp.sidecar(model(), pr)
     assert data["run"] == {"started": "2026-09-24T09:00:00Z", "done": [1, 2], "failed": [3], "current": 5,
-                           "blocked": [4], "skipped": [], "total": 5, "state": "run_started", "base": "abc1234",
+                           "blocked": [4], "question": [], "skipped": [], "total": 5, "state": "run_started", "base": "abc1234",
                            "updated": "2026-09-24T11:00:00Z"}
 
 
@@ -508,6 +508,42 @@ def test_worst_case_progress_line_within_block_limit():
     assert rp.count_words(text) <= 25
 
 
+def test_progress_line_counts_questions_in_amber():
+    lines = [ev(None, "run_started"), ev(1, "done"), ev(2, "question"), ev(None, "run_stopped")]
+    page = rp.render_html(model(), progress(lines)[0])
+    assert hook(page, "progress").startswith("progress 1 of 5 done · 1 question · run stopped")
+    assert page.count('<span class="pg-p pg-warn">1 question</span>') == 1
+    warn = [body for sel, body in css_rules(rp.PROGRESS_CSS)
+            if any(s.strip() == ".pg-warn" for s in sel.split(","))]
+    assert warn and all(set(re.findall(r"var\(--([\w-]+)\)", b)) == {"warn"} for b in warn)
+    assert all("color:var(--warn)" in b.replace(" ", "") for b in warn)
+
+
+def test_question_count_yields_to_the_active_task():
+    pr, _ = progress([ev(2, "question"), ev(3, "running")])
+    text = hook(rp.render_html(model(), pr), "progress")
+    assert "Task 3 running" in text
+    assert text.count("question") == 0
+
+
+def test_worst_case_progress_line_with_questions_within_block_limit():
+    lines = [ev(None, "run_started")] + [ev(n, s) for n, s in ((1, "failed"), (2, "blocked"), (3, "skipped"),
+                                                              (4, "question"))]
+    text = hook(rp.render_html(model(), progress(lines + [ev(None, "final_review")])[0]), "progress")
+    assert "1 question" in text
+    assert rp.count_words(text) <= 25
+    lines += [ev(5, "fixing", round=12), ev(None, "final_review")]
+    text = hook(rp.render_html(model(), progress(lines)[0]), "progress")
+    assert "Task 5 fixing, round 12" in text
+    assert "question" not in text
+    assert rp.count_words(text) <= 25
+
+
+def test_a_question_stop_reads_as_stopped_on_the_roadmap():
+    pr, _ = progress([ev(None, "run_started"), ev(1, "question"), ev(None, "run_stopped")])
+    assert rp.state_of(pr) == "stopped"
+
+
 # --------------------------------------------------------------------------- colours, sizes, motion
 
 COLOUR_PROPS = {"color", "background", "background-color", "border", "border-color", "border-top",
@@ -554,6 +590,27 @@ def test_state_colours_by_family():
     assert set(re.findall(r"var\(--([\w-]+)\)", rules[".pg-st"])) <= NEUTRAL
 
 
+def test_question_chip_and_segments_are_amber():
+    def decls(css, sel_re):
+        found = {}
+        for sel, body in css_rules(css):
+            if any(re.fullmatch(sel_re, s.strip()) for s in sel.split(",")):
+                for prop, val in re.findall(r"([\w-]+)\s*:\s*([^;]+)", body):
+                    found[prop.strip()] = val.strip()
+        return found
+
+    chip = decls(rp.PROGRESS_CSS, r"\.pg-st\.question")
+    assert chip.get("color") == chip.get("border-color") == "var(--warn)"
+    for css, sel_re in ((rp.PROGRESS_CSS, r"\.pg-seg\.question"), (rp.ROADMAP_CSS, r"\.rm-seg\.question")):
+        seg = decls(css, sel_re)
+        assert "var(--warn)" in (seg.get("background"), seg.get("background-color")), (sel_re, seg)
+        assert set(re.findall(r"var\(--([\w-]+)\)", " ".join(seg.values()))) == {"warn"}
+    page = rp.render_html(model(), progress([ev(3, "question")])[0])
+    chip = re.search(r'<span class="pg-st question">(.*?)</span>', page)
+    assert chip and chip.group(1) == "question"
+    assert chip.group(1).count("<svg") == 0
+
+
 def test_sizes_and_motion():
     css = rp.PROGRESS_CSS
     assert set(re.findall(r"font-size:\s*([^;}\s]+)", css)) <= {"12.5px", "15px"}
@@ -573,6 +630,12 @@ def test_sidecar_progress_shape():
     assert data["progress"]["2"]["findings"] == {"critical": 0, "high": 0, "medium": 1, "low": 0}
     without = rp.sidecar(m)
     assert {k: v for k, v in data.items() if k not in ("progress", "run")} == without
+
+
+def test_sidecar_run_lists_question_tasks():
+    m = model()
+    pr, _ = progress([ev(2, "question"), ev(4, "question")], m)
+    assert rp.sidecar(m, pr)["run"]["question"] == [2, 4]
 
 
 def test_cli_progress(tmp_path):

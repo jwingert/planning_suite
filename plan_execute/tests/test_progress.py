@@ -204,10 +204,24 @@ def test_summary_json(run_dir):
     res = run("progress.py", run_dir, "summary", "--json")
     assert res.returncode == 0
     data = json.loads(res.stdout)
-    assert set(data) == {"run", "total", "done", "failed", "blocked", "current", "tasks"}
+    assert set(data) == {"run", "total", "done", "failed", "blocked", "question", "current", "tasks"}
     assert data["done"] == [1] and data["total"] == 3
     assert data["tasks"][0]["title"] == "Task 1 title"
     assert run("progress.py", run_dir, "summary").returncode == 1
+
+
+def test_question_state_is_recorded_and_summarized(run_dir):
+    for args in (("--task", "1", "--state", "done"),
+                 ("--task", "2", "--state", "question", "--note", "1 question · approve"),
+                 ("--run", "--state", "run_stopped")):
+        res = add(run_dir, *args)
+        assert res.returncode == 0, res.stderr
+    data = json.loads(run("progress.py", run_dir, "summary", "--json").stdout)
+    assert data["question"] == [2]
+    assert data["tasks"][1]["state"] == "question"
+    res = run("progress.py", run_dir, "show")
+    assert res.returncode == 0
+    assert res.stdout.rstrip("\n").splitlines()[-1] == "run: run_stopped · 1 of 3 done · 1 question"
 
 
 def test_concurrent_appends_stay_whole_lines(run_dir, tmp_path):

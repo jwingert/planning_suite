@@ -45,8 +45,8 @@ def test_prepare_writes_run_json_and_briefs(repo, plan):
     data = json.loads(res.stdout)
     run_dir = repo / ".git" / "plan_runs" / "2026-09-24-temp-units"
     assert set(data) == {"plan", "plan_sha8", "repo", "branch", "base", "run_dir", "test_command",
-                         "reviewer", "companion", "tasks", "attempt", "created", "workflow_run_id",
-                         "workflow_script"}
+                         "reviewer", "companion", "questions_to", "tasks", "attempt", "created",
+                         "workflow_run_id", "workflow_script"}
     assert data["attempt"] == 1
     assert data["plan"] == str(plan.resolve())
     assert data["plan_sha8"] == prepare_run.plan_sha8(plan.read_text())
@@ -60,6 +60,7 @@ def test_prepare_writes_run_json_and_briefs(repo, plan):
     assert data["companion"] == str(FAKE_COMPANION)
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", data["created"])
     assert data["workflow_run_id"] is None and data["workflow_script"] is None
+    assert data["questions_to"] == "orchestrator"
     assert [t["n"] for t in data["tasks"]] == [1, 2]
     assert [t["title"] for t in data["tasks"]] == ["Conversion helpers", "Unit string parser"]
     assert [t["depends"] for t in data["tasks"]] == [[], [1]]
@@ -539,3 +540,92 @@ def test_real_plan_artifact_lint_failure_exits_1(repo, plan, old, new, rule):
     assert res.returncode == 1
     assert rule in res.stderr
     assert not (repo / ".git" / "plan_runs").exists()
+
+
+@needs_node
+def test_questions_to_defaults_to_orchestrator(repo, plan):
+    res = prep(plan, repo)
+    assert res.returncode == 0, res.stderr
+    assert "· questions to orchestrator · test: python -m pytest tests -q" in res.stdout.splitlines()[1]
+    assert json.loads((run_dir_of(repo) / "run.json").read_text())["questions_to"] == "orchestrator"
+
+
+@needs_node
+def test_questions_to_user_is_kept_on_resume(repo, plan):
+    run_file = run_dir_of(repo) / "run.json"
+    res = prep(plan, repo, "--questions-to", "user")
+    assert res.returncode == 0, res.stderr
+    assert json.loads(run_file.read_text())["questions_to"] == "user"
+    before = run_file.read_bytes()
+    res = prep(plan, repo)
+    assert res.returncode == 0, res.stderr
+    assert run_file.read_bytes() == before
+    res = prep(plan, repo, "--questions-to", "orchestrator")
+    assert res.returncode == 0, res.stderr
+    assert "questions to: orchestrator (was user)" in res.stdout
+    assert json.loads(run_file.read_text())["questions_to"] == "orchestrator"
+
+
+def test_questions_to_rejects_other_values(repo, plan):
+    res = prep(plan, repo, "--questions-to", "bob")
+    assert res.returncode == 1
+    assert "invalid choice" in res.stderr
+    assert not (run_dir_of(repo) / "run.json").exists()
+
+
+@needs_node
+@pytest.mark.parametrize("stored, was", [(None, "unset"), ("bob", "bob")], ids=["missing", "bob"])
+def test_old_run_json_gets_the_default_mode(repo, plan, stored, was):
+    assert prep(plan, repo).returncode == 0
+    run_file = run_dir_of(repo) / "run.json"
+    data = json.loads(run_file.read_text())
+    if stored is None:
+        del data["questions_to"]
+    else:
+        data["questions_to"] = stored
+    run_file.write_text(json.dumps(data, indent=1) + "\n")
+    res = prep(plan, repo)
+    assert res.returncode == 0, res.stderr
+    assert "questions to: orchestrator (was %s)" % was in res.stdout
+    assert json.loads(run_file.read_text())["questions_to"] == "orchestrator"
+
+
+@needs_node
+def test_carry_over_keeps_questions_to(repo, plan):
+    assert prep(plan, repo, "--questions-to", "user").returncode == 0
+    plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
+    res = prep(plan, repo, "--carry-over")
+    assert res.returncode == 0, res.stderr
+    assert json.loads((run_dir_of(repo) / "run.json").read_text())["questions_to"] == "user"
+
+
+@needs_node
+def test_carry_over_reruns_a_question_task_from_its_base(repo, plan):
+    assert prep(plan, repo).returncode == 0
+    run_dir = run_dir_of(repo)
+    progress_add(run_dir, "--task", "1", "--state", "running", "--base-from", repo)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "task 1")
+    c1 = git(repo, "rev-parse", "--short", "HEAD")
+    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", c1)
+    b2 = git(repo, "rev-parse", "HEAD")
+    progress_add(run_dir, "--task", "2", "--state", "running", "--base-from", repo)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "task 2, part")
+    progress_add(run_dir, "--task", "2", "--state", "question")
+    progress_add(run_dir, "--run", "--state", "run_stopped")
+    plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
+    res = prep(plan, repo, "--json", "--carry-over")
+    assert res.returncode == 0, res.stderr
+    json.loads(res.stdout)
+    ev = events(run_dir)
+    assert [(e["task"], e["state"]) for e in ev] == [(None, "run_started"), (1, "done"), (2, "queued")]
+    assert ev[2]["base"] == b2
+    assert "runs again: 2" in res.stderr
+
+
+@needs_node
+def test_resume_names_question_tasks(repo, plan):
+    assert prep(plan, repo).returncode == 0
+    progress_add(run_dir_of(repo), "--task", "2", "--state", "question")
+    res = prep(plan, repo)
+    assert res.returncode == 0, res.stderr
+    assert "question: 2" in res.stdout

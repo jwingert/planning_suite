@@ -8,6 +8,9 @@
       exit 0 with a verdict (OUT.json written, and the companion's whole payload beside it as
       <OUT stem>.codex.json); exit 3 when Codex returned no parseable result or timed out (the
       caller falls back to the Claude reviewer; the raw output goes to OUT.json.raw.txt)
+  codex_review.py --gaps --repo REPO --plan PLAN --checklist FILE --out OUT.json [--decisions FILE] [--model M] [--timeout SECONDS]
+      a read-only check of a plan before anyone implements it: exit 0 with the gaps in OUT.json,
+      3 when Codex gave no parseable answer or timed out, 1 for a missing file, 2 for bad flags.
 
 Companion: env CODEX_COMPANION, else the newest
 <config>/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs, where <config> is
@@ -122,6 +125,13 @@ DECLINED_HEAD = ("Findings the implementer declined, with reasons. Raise one aga
 CONTEXT_HEAD = ("Plan context. Its Goal and Global Constraints bind every task; a failure they "
                 "list as pre-existing is not a finding:")
 CONTEXT_LIMIT = 20000         # characters of plan context in the focus
+GAP_KINDS = ("reading", "decision")
+GAP_KEYS = ("kind", "title", "task", "task_text", "gap", "options", "recommend")
+GAPS_FRAME = ("Check the plan below before anyone implements it. Read the code it names in this "
+              "repository; change nothing and do not run the test command. A gap is a place where "
+              "an implementer following one task's text would have to guess, or would need "
+              "behavior the plan does not state. Use the checklist, report each gap once in the "
+              "output format, and answer with nothing else.")
 
 
 class ReviewError(Exception):
@@ -353,6 +363,59 @@ def parse_result(stdout: str):
             "next_steps": [s for s in (result.get("next_steps") or []) if isinstance(s, str)]}
 
 
+def _gap_text(value) -> str:
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else str(value)
+
+
+def parse_gaps(stdout: str):
+    """{"findings": [...]} from the companion's task payload: the first JSON object in its
+    rawOutput that holds a `findings` list. None when there is none or a finding is malformed."""
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("rawOutput"), str):
+        return None
+    raw = payload["rawOutput"]
+    decoder = json.JSONDecoder()
+    answer = None
+    at = raw.find("{")
+    while at >= 0:
+        try:
+            obj, _ = decoder.raw_decode(raw, at)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and isinstance(obj.get("findings"), list):
+            answer = obj["findings"]
+            break
+        at = raw.find("{", at + 1)
+    if answer is None:
+        return None
+    clean = []
+    for f in answer:
+        if not isinstance(f, dict) or f.get("kind") not in GAP_KINDS:
+            return None
+        title = f.get("title")
+        if not isinstance(title, str) or not title.strip():
+            return None
+        task = f.get("task")
+        if task is not None and (isinstance(task, bool) or not isinstance(task, int) or task < 1):
+            return None
+        title = title.strip()
+        if not title.startswith("plan: "):
+            title = "plan: " + title
+        options = f.get("options")
+        clean.append({
+            "kind": f["kind"], "title": title, "task": task,
+            "task_text": _gap_text(f.get("task_text")), "gap": _gap_text(f.get("gap")),
+            "options": [o for o in options if isinstance(o, str)] if isinstance(options, list) else [],
+            "recommend": _gap_text(f.get("recommend")),
+        })
+    return {"findings": clean}
+
+
 def payload_path(out: Path) -> Path:
     """task-1-r1.json -> task-1-r1.codex.json: the companion's whole payload."""
     return out.with_name(out.stem + ".codex.json")
@@ -564,15 +627,76 @@ def review(args) -> int:
     return 0
 
 
+def gaps(args) -> int:
+    """The --gaps mode: a read-only Codex task that checks a plan against a checklist."""
+    repo = str(Path(args.repo).expanduser().resolve())
+    if not Path(repo).is_dir():
+        raise ReviewError("repo not found: %s" % repo)
+    plan = Path(args.plan)
+    if not plan.is_file():
+        raise ReviewError("plan not found: %s" % plan)
+    checklist = Path(args.checklist)
+    if not checklist.is_file():
+        raise ReviewError("checklist not found: %s" % checklist)
+    decisions = "none"
+    if args.decisions is not None:
+        dp = Path(args.decisions)
+        if not dp.is_file():
+            raise ReviewError("decisions file not found: %s" % dp)
+        decisions = dp.read_text(encoding="utf-8", errors="replace")
+    text = checklist.read_text(encoding="utf-8", errors="replace")
+    items = md_sections(text, ("Checklist",))
+    output = md_sections(text, ("Output",))
+    if not items or not output:
+        raise ReviewError("checklist %s needs a ## Checklist and a ## Output section" % checklist)
+    prompt = "%s\n\n%s\n\n%s\n\nDecisions file:\n%s\n\nPlan:\n%s" % (
+        GAPS_FRAME, "\n".join(items), "\n".join(output), decisions,
+        plan_body(plan.read_text(encoding="utf-8", errors="replace")))
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prompt_path = out.with_name(out.stem + ".prompt.md")
+    prompt_path.write_text(prompt, encoding="utf-8")
+    raw_path = out.with_name(out.name + ".raw.txt")
+    comp = find_companion()
+    node = node_bin()
+    if comp is None or not comp.is_file() or not node:
+        why = "node not found" if not node else "companion not found"
+        sys.stderr.write("codex_review.py: no result: %s\n" % why)
+        return EXIT_NO_RESULT
+    cmd = [node, str(comp), "task", "--json", "--cwd", repo, "--prompt-file", str(prompt_path)]
+    if args.model:
+        cmd += ["--model", args.model]
+    timeout = args.timeout or float(os.environ.get("CODEX_REVIEW_TIMEOUT") or REVIEW_TIMEOUT)
+    code, stdout, stderr = run_companion(cmd, timeout)
+    result = parse_gaps(stdout) if code is not None else None
+    if result is None:
+        raw_path.write_text("exit: %s\n--- stdout\n%s\n--- stderr\n%s\n" % (
+            "timeout" if code is None else code, stdout, stderr), encoding="utf-8")
+        why = ("timed out after %d s" % timeout) if code is None else "no parseable answer"
+        sys.stderr.write("codex_review.py: %s; companion output saved to %s\n" % (why, raw_path))
+        return EXIT_NO_RESULT
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    keep_payload(out, stdout)
+    kinds = [f["kind"] for f in result["findings"]]
+    print("%d gaps · %d reading · %d decision" % (len(kinds), kinds.count("reading"),
+                                                  kinds.count("decision")))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Codex adversarial review of a task or a branch.")
     ap.add_argument("--check", action="store_true", help="is Codex ready? exit 0 / 1")
     ap.add_argument("--repo", help="repository to review")
     ap.add_argument("--base", help="review the commits since this sha")
     ap.add_argument("--out", help="write the review JSON here")
-    scope = ap.add_mutually_exclusive_group()
-    scope.add_argument("--brief", help="task scope: the task's brief file")
-    scope.add_argument("--plan", help="branch scope: the plan .md")
+    ap.add_argument("--brief", help="task scope: the task's brief file")
+    ap.add_argument("--plan", help="branch scope: the plan .md (with --gaps: the plan to check)")
+    ap.add_argument("--gaps", action="store_true", help="check a plan for gaps before it is built")
+    ap.add_argument("--checklist", help="--gaps: the file with the ## Checklist and ## Output sections")
+    ap.add_argument("--decisions", help="--gaps: the plan's decisions file")
     ap.add_argument("--context", help="plan context (Goal, Global Constraints, task list) put before the task")
     ap.add_argument("--declined", help="findings declined earlier, with reasons")
     ap.add_argument("--model", help="Codex model (default: ~/.codex/config.toml)")
@@ -584,10 +708,36 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.timeout is not None and args.timeout <= 0:
         ap.error("--timeout must be positive")
+    # A flag given at all (even as an empty value) belongs to one mode; refuse it in the other
+    # before --check can answer.
+    if args.gaps:
+        taken = [f for f, v in (("--base", args.base), ("--brief", args.brief),
+                                ("--context", args.context), ("--declined", args.declined),
+                                ("--effort", args.effort)) if v is not None]
+        if taken:
+            ap.error("--gaps does not take " + ", ".join(taken))
+    else:
+        stray = [f for f, v in (("--checklist", args.checklist), ("--decisions", args.decisions))
+                 if v is not None]
+        if stray:
+            ap.error("%s needs --gaps" % ", ".join(stray))
+    # --gaps validates and runs its check even when --check is also given.
+    if args.gaps:
+        missing = [f for f, v in (("--repo", args.repo), ("--plan", args.plan),
+                                  ("--checklist", args.checklist), ("--out", args.out)) if not v]
+        if missing:
+            ap.error("missing %s" % ", ".join(missing))
+        try:
+            return gaps(args)
+        except ReviewError as exc:
+            sys.stderr.write("codex_review.py: error: %s\n" % exc)
+            return 1
     if args.check:
         ok, msg, _ = check()
         print(msg)
         return 0 if ok else 1
+    if args.brief and args.plan:
+        ap.error("argument --plan: not allowed with argument --brief")
     missing = [f for f, v in (("--repo", args.repo), ("--base", args.base), ("--out", args.out))
                if not v]
     if not (args.brief or args.plan):

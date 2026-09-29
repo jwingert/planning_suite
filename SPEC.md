@@ -251,8 +251,9 @@ without it.
 - Phases: each phase shows `k/n done`. A phase whose tasks are all done shows the `check` icon
   in the accent color.
 - Task rows get a state chip: done = accent + `check`; queued/running/review/fixing = neutral;
-  fixing also = warn; failed/blocked = danger + `x`. Also the short commit sha in code, the verdict
-  (`approve` / `needs-attention`) with finding counts `c/h/m/l`, the fix round, and the note.
+  `fixing` and `question` = warn, no icon; failed/blocked = danger + `x`. Also the short commit
+  sha in code, the verdict (`approve` / `needs-attention`) with finding counts `c/h/m/l`, the
+  fix round, and the note.
 - Sidecar gains `progress: {task: {state, commit, verdict, findings, round, note}}` and run-level
   `{started, done, failed, current}`.
 - Colours stay within the 4 families (neutral, accent, amber = warn, red = danger).
@@ -274,7 +275,7 @@ One JSON object per line, appended, never rewritten:
 {"t":"2026-09-24T16:30:00Z","task":3,"state":"review","commit":"abc1234","verdict":"needs-attention","findings":{"critical":0,"high":1,"medium":0,"low":2},"round":1,"note":"≤ 12 words"}
 {"t":"…","task":null,"state":"run_started","base":"<sha>","note":"…"}
 ```
-- Task states: `queued` `running` `review` `fixing` `done` `failed` `blocked` `skipped`.
+- Task states: `queued` `running` `review` `fixing` `done` `failed` `blocked` `question` `skipped`.
 - Run states (`task: null`): `run_started` `final_review` `run_done` `run_stopped`.
 - All keys except `t`, `task`, `state` are optional. The latest event per task wins.
   Unknown keys are ignored.
@@ -284,7 +285,7 @@ One JSON object per line, appended, never rewritten:
 ## 6. plan_execute
 
 ### scripts/prepare_run.py
-`python3 prepare_run.py PLAN [--repo REPO] [--base SHA] [--json]`
+`python3 prepare_run.py PLAN [--repo REPO] [--base SHA] [--carry-over] [--questions-to orchestrator|user] [--json]`
 - REPO = `--repo` or the git root of cwd. BASE = `--base` or `HEAD` of REPO.
 - Finds `plan_artifact/scripts/` as the sibling skill folder:
   `Path(__file__).resolve().parents[2] / 'plan_artifact' / 'scripts'`. Env `PLAN_ARTIFACT_DIR`
@@ -295,7 +296,9 @@ One JSON object per line, appended, never rewritten:
   them. Applies to a resume too.
 - Creates run_dir (§5). Writes `briefs/task-N.md` for every task via `task_brief.py`. Writes
   `run.json`:
-  `{plan, plan_sha8, repo, branch, base, run_dir, test_command, reviewer, companion, tasks:[{n, title, depends, brief, report, reviews}], created, workflow_run_id: null}`.
+  `{plan, plan_sha8, repo, branch, base, run_dir, test_command, reviewer, companion, questions_to, tasks:[{n, title, depends, brief, report, reviews}], created, workflow_run_id: null}`.
+  - `questions_to` = `--questions-to` (`orchestrator` by default, or `user`): who rules the
+    run's questions; kept on resume and carry-over.
   - `reviewer` = "codex" when `codex_review.py --check` succeeds, else "claude".
   - `test_command` comes from the Global Constraints line `Test command: `…``. Null if absent.
   - `report` = `<run_dir>/reports/task-N.md`; `reviews` = `<run_dir>/reviews/`.
@@ -349,12 +352,19 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
   Prints `verdict · N findings (c/h/m/l)`. Exit 0 with a verdict. Exit 3 when Codex returned no
   parseable result (the caller falls back to the Claude reviewer). Timeout 20 min.
 
+`python3 codex_review.py --gaps --repo REPO --plan PLAN --checklist FILE --out OUT.json [--decisions FILE] [--model M] [--timeout SECONDS]`
+- Gap check: `node COMPANION task --json --cwd REPO --prompt-file <out stem>.prompt.md [--model M]`,
+  read-only; the answer is the first JSON object with `findings` in `rawOutput`; exit 3 when there
+  is none.
+
 ### workflow/execute_plan.js (Workflow script; plain JS, no file access)
 `export const meta = {name: 'execute-plan', description: …, phases: [{title:'Tasks'},{title:'Final review'}]}`.
 `args` = the run.json object plus `{skill_dir, max_fix_rounds (default 2), done: [task numbers already done]}`.
 For each task in plan order that is not in `done`, sequentially:
 1. **Implement:** an agent reads `prompts/implementer.md`, then its brief, and follows them.
-   Schema `{status: DONE|DONE_WITH_CONCERNS|BLOCKED, base, head, commits[], tests, deviations[], concerns[]}`.
+   Schema `{status: DONE|DONE_WITH_CONCERNS|BLOCKED, base, head, commits[], tests, deviations[], concerns[], questions[]}`
+   (`questions[]`: `{title, task_text, gap, options, recommend}` each, for a gap the task text
+   does not settle; the implementer builds the rest of the task around it).
    It records `running` at its start. BLOCKED → record `blocked` + note, stop the run
    (`run_stopped`), return.
 2. **Review:** an agent (effort low) runs `codex_review.py … --brief` into
@@ -367,14 +377,17 @@ For each task in plan order that is not in `done`, sequentially:
    `reviews/task-N-declined.md`). Simplest fix first: refuse, fail loudly or allow less
    before a new lock, retry, rollback, recovery or fallback; one the task does not name is
    declined as a plan defect, and a loud rerunnable failure the task does not name may be
-   declined. Then re-review with `--declined`. Records `fixing` round k.
+   declined. A `plan defect` decline is also a question. Then re-review with `--declined`.
+   Records `fixing` round k.
 4. **Record:** an agent (effort low) appends the final state. It is `done` (approve, or only low
-   findings left, or only medium left, with note `open: N medium`) or `failed` (critical/high
-   left; stop the run after recording).
+   findings left, or only medium left, with note `open: N medium`), `failed` (critical/high
+   left; stop the run after recording) or `question` (done, and an agent asked questions;
+   stop the run after recording).
 After all tasks: a **final review** with `--plan`, scope = whole branch from `base`. Record
 `final_review`. If needs-attention with critical/high/medium, one fix round and one re-review.
 Record `run_done`.
-Return `{tasks:[{n,state,commits,verdict,counts,rounds}], final:{verdict,counts}, stopped_at}`.
+Return `{tasks:[{n,state,commits,verdict,counts,rounds}], final:{verdict,counts}, stopped_at, questions:[{task,from,title,task_text,gap,options,recommend}]}`
+(final-review questions have `task: null`).
 Agents never merge, push, or touch other branches. Implementers stage only the task's files, by
 path; never `git add -A` / `.`, never images, never secrets.
 
@@ -382,8 +395,8 @@ path; never `git add -A` / `.`, never images, never secrets.
 1. Isolation: if already in a worktree on a feature branch, use it. Otherwise EnterWorktree (or
    ask when the user prefers working in place). Never run on main/master without consent.
 2. `prepare_run.py PLAN --json` → run.json. On exit 2, ask the user.
-3. Arm a Monitor on progress.jsonl filtered to `done|failed|blocked|run_done|run_stopped`. On
-   each event, re-render with `--progress`, republish the plan page to its URL, and post one
+3. Arm a Monitor on progress.jsonl filtered to
+   `done|failed|blocked|question|run_done|run_stopped`. On each event, re-render with `--progress`, republish the plan page to its URL, and post one
    status line.
 4. Launch the Workflow with `scriptPath = <skill_dir>/workflow/execute_plan.js` and args. Store
    its run id in run.json (`workflow_run_id`). After an interruption in the same session, resume

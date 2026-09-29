@@ -34,11 +34,16 @@ fix.
    option, lock, retry, rollback, fallback or way of reading files) is declined before you write
    any code, with the reason `plan defect: needs <what>; left for the user`. Otherwise decline it
    with the reason `plan defect: <what>; left for the user`.
-4. Commit once the tests of your fixes pass, before the full run: work cut off later stays
+4. Every decline whose reason starts `plan defect` is also a question: return it in
+   `questions` with the finding's title, the task line it touches (`task_text`), the gap,
+   options each starting `reading:`, `leave out:` or `add:`, and the one you recommend with
+   why. Finish every other finding first; the run stops after this task's fix rounds, and
+   the plan's owner rules.
+5. Commit once the tests of your fixes pass, before the full run: work cut off later stays
    saved. Commit by path only: `git -C <repo> add <path> …`, never `git add -A`, `git add .`
    or `git commit -a`, never images or secrets. Never merge, push, rebase or touch another
    branch. Do not start subagents.
-5. Run the test command the way the prompt gives it (`start`, then `wait` until it prints the
+6. Run the test command the way the prompt gives it (`start`, then `wait` until it prints the
    result). Everything passes, except failures the Global Constraints list as pre-existing;
    never weaken or skip a test to get there. Commit each further fix.
 
@@ -51,9 +56,18 @@ Append to the report file:
 **Head:** <full sha>
 - fixed: <finding title> · <short sha>
 - declined: <finding title> · <reason>
+- question: <finding title>
 - left: <finding title> (low)
 - tests: `<command>` → <result line>
+
+### Question: <title>
+- task text: "<the task line, quoted>"
+- gap: <what the task text does not settle>
+- options: reading: <…> | leave out: <…> | add: <…>
+- recommend: <option> · <why>
 ````
+
+Add one `### Question:` block per question you return, after the record.
 
 Append one line per declined finding to the declined file (create it if missing). The next
 review reads it and raises a declined finding again only if the reason is wrong:
@@ -63,4 +77,5 @@ review reads it and raises a declined finding again only if the reason is wrong:
 ````
 
 Return: head (full sha after your last commit), commits (`<short sha> <subject>` each), fixed
-(finding titles), declined (`{title, reason}` each), tests (command and result line).
+(finding titles), declined (`{title, reason}` each), tests (command and result line),
+questions (`{title, task_text, gap, options, recommend}` each; `[]` when none).

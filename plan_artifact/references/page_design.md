@@ -35,7 +35,8 @@ Dark: `--ground #0E1217 --surface #151A21 --sunken #1C232C --ink #E3E7ED --muted
 - Accent only on: new nodes (outline), changed nodes (`--accent-soft` fill), longest-chain steps
   (only when the chain spans ≤ half the phases), active nav item, focus ring, done progress
   states.
-- Warn: the flags tile when > 0; the `fixing` progress state.
+- Warn: the flags tile when > 0; the `fixing` and `question` progress states and the progress line's
+  question count.
 - Danger: delete counts, `!` behavior-change rows, `failed` / `blocked` progress states.
 - Everything else neutral. Saturated pixels ≤ 10% of the page.
 
@@ -198,14 +199,14 @@ plan_execute. One JSON object per line: `t`, `task` (a number, or `null` for run
 `note`, `base`. The latest event per task wins; keys it omits carry forward from earlier events;
 unknown keys are ignored.
 
-- Task states: `queued` `running` `review` `fixing` `done` `failed` `blocked` `skipped`.
+- Task states: `queued` `running` `review` `fixing` `done` `failed` `blocked` `question` `skipped`.
   Run states: `run_started` `final_review` `run_done` `run_stopped`.
 - **Progress line** under the tiles, hook `data-m="progress"`, caption size, first screen:
   `3 of 13 done · Task 4 in review · 1 failed`, plus a static bar. No motion.
 - **Phases**: each step shows `k/n done`; a phase whose tasks are all done shows `check` in
   accent.
 - **Task rows** get a state chip: `done` = accent + `check`; `queued` `running` `review`
-  `skipped` = neutral; `fixing` = warn; `failed` `blocked` = danger + `x`. Then the short commit sha in
+  `skipped` = neutral; `fixing` `question` = warn; `failed` `blocked` = danger + `x`. Then the short commit sha in
   code, the verdict (`approve` / `needs-attention`) with finding counts `c/h/m/l`, the fix round,
   and the note.
 - Colours stay within the 4 families. measure_page passes on a page rendered with

@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TASK_STATES = ("queued", "running", "review", "fixing", "done", "failed", "blocked", "skipped")
+TASK_STATES = ("queued", "running", "review", "fixing", "done", "failed", "blocked", "question", "skipped")
 RUN_STATES = ("run_started", "final_review", "run_done", "run_stopped")
 SEVERITIES = ("critical", "high", "medium", "low")
 VERDICTS = ("approve", "needs-attention")
@@ -190,9 +190,10 @@ def summarize(run_dir) -> dict:
     done = [r["n"] for r in rows if r["state"] == "done"]
     failed = [r["n"] for r in rows if r["state"] == "failed"]
     blocked = [r["n"] for r in rows if r["state"] == "blocked"]
+    question = [r["n"] for r in rows if r["state"] == "question"]
     current = next((r["n"] for r in rows if r["state"] in ("running", "review", "fixing")), None)
     return {"run": run, "total": len(rows), "done": done, "failed": failed, "blocked": blocked,
-            "current": current, "tasks": rows}
+            "question": question, "current": current, "tasks": rows}
 
 
 def fmt_counts(f) -> str:
@@ -213,10 +214,12 @@ def show_table(summary: dict) -> str:
              for row in rows]
     run = summary["run"]
     lines.append("")
-    lines.append("run: %s · %d of %d done%s%s" % (
+    nq = len(summary["question"])
+    lines.append("run: %s · %d of %d done%s%s%s" % (
         run["state"] or "not started", len(summary["done"]), summary["total"],
         " · %d failed" % len(summary["failed"]) if summary["failed"] else "",
-        " · %d blocked" % len(summary["blocked"]) if summary["blocked"] else ""))
+        " · %d blocked" % len(summary["blocked"]) if summary["blocked"] else "",
+        " · %d question%s" % (nq, "" if nq == 1 else "s") if nq else ""))
     return "\n".join(line.rstrip() for line in lines) + "\n"
 
 

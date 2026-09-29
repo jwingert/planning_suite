@@ -159,6 +159,8 @@ is not.
   - taken from the repo without a question (section 10):
     `- D7 <choice> · inherited from repo · <file:line> · rejected: none (no real choice)`.
 - An Open item settled → delete it from Open, add a Decided line.
+- A gap-check `decision` finding (`references/gap_review.md`) → an Open item
+  `- O<n> <title> · blocks: Task N`, asked like any other.
 - Deferring an Open item needs the user's reply in chat. Then append `· deferred: <why>`, or
   move it to Not in this plan or Assumptions. Never defer on your own.
 - In the plan: **Asked** → `### Asked` (same words); each D → `### Decisions`, each A →
