@@ -187,10 +187,10 @@ Questions come back with `task` (`null`: final review), `from`, `title`, `task_t
   an `add:`, a changed Decided item or data outside the repository goes to the user.
 - `user`: PushNotification when available, then AskUserQuestion, the recommended option first.
 Record each ruling in `RUN_DIR/reviews/task-N-declined.md` and `final-declined.md` as
-`- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>`. The task
-stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "ruled: <ruling>"`,
-then step 2 and launch. Code needed → edit the plan with plan_artifact, then **Plan edited**.
-Rule `task: null` questions before step 7.
+`- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>`. A `question`
+task that stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "ruled: <ruling>"`,
+then step 2 and launch; a failed or blocked task keeps its state (Stop rules). Code needed → edit
+the plan with plan_artifact, then **Plan edited**. Rule `task: null` questions before step 7.
 
 ## References
 

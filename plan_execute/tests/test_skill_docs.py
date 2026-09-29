@@ -66,3 +66,13 @@ def test_spec_lists_the_question_state():
         "done|failed|blocked|question|run_done|run_stopped",
     ]
     assert found(SPEC, needles) == 5
+
+
+def test_rulings_mark_done_only_a_question_task():
+    body = text(SKILL / "SKILL.md")
+    rulings = body.split("## Rulings", 1)[1].split("## References", 1)[0]
+    clauses = [
+        "A `question` task that stands as built → `python3 SKILL/scripts/progress.py",
+        "a failed or blocked task keeps its state (Stop rules).",
+    ]
+    assert [c for c in clauses if flat(c) not in rulings] == []
