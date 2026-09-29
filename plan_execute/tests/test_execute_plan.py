@@ -615,6 +615,51 @@ def test_a_run_without_questions_records_as_before(tmp_path):
                            "Task 2 · implement", "Task 2 · review 1", "Task 2 · record",
                            "Final review 1", "Run · record"]
     assert sum("--state question" in c["prompt"] for c in out["calls"]) == 0
+    assert progress_cmds(out) == _baseline(0)
+
+
+def progress_cmds(out):
+    return [(c["label"], cmd) for c in out["calls"]
+            for cmd in re.findall(r"`([^`\n]*progress\.py[^`\n]*)`", c["prompt"])]
+
+
+PG = "python3 '/skills/plan_execute/scripts/progress.py' '%s' add " % RUN
+
+
+def _baseline(t1_rounds):
+    """Every progress command of a question-free run, as the script at a5580e8 generates them."""
+    rows = [("Task 1 · implement", PG + "--task 1 --state running --base-from '/r' --note 'implementing'"),
+            ("Task 1 · review 1", PG + "--task 1 --state review --findings-json '%s' --round 0"
+             " --commit bbbbbbb --note 'review 1'" % rv_path("task-1-r1.json"))]
+    head = "bbbbbbb"
+    if t1_rounds:
+        head = "ccccccc"
+        rows += [("Task 1 · fix 1", PG + "--task 1 --state fixing --round 1 --note 'fix round 1'"),
+                 ("Task 1 · review 2", PG + "--task 1 --state review --findings-json '%s' --round 1"
+                  " --commit ccccccc --note 'review 2'" % rv_path("task-1-r2.json"))]
+    rows += [
+        ("Task 1 · record", PG + "--task 1 --state done --commit %s --findings-json '%s' --round %d"
+         " --note 'approve'" % (head, rv_path("task-1-r%d.json" % (t1_rounds + 1)), t1_rounds)),
+        ("Task 2 · implement", PG + "--task 2 --state running --base-from '/r' --note 'implementing'"),
+        ("Task 2 · review 1", PG + "--task 2 --state review --findings-json '%s' --round 0"
+         " --commit bbbbbbb --note 'review 1'" % rv_path("task-2-r1.json")),
+        ("Task 2 · record", PG + "--task 2 --state done --commit bbbbbbb --findings-json '%s'"
+         " --round 0 --note 'approve'" % rv_path("task-2-r1.json")),
+        ("Final review 1", PG + "--run --state final_review --findings-json '%s'"
+         " --note 'final review 1'" % rv_path("final-r1.json")),
+        ("Run · record", PG + "--run --state run_done --note 'final: approve · open 0/0/0/0'"),
+    ]
+    return rows
+
+
+def test_a_fixed_run_without_questions_records_as_before(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1), "Task 1 · fix 1": fix(),
+                                        "Task 1 · review 2": review("approve")})
+    r = out["result"]
+    assert r["questions"] == [] and r["stopped_at"] is None
+    assert [(t["n"], t["state"], t["rounds"], t["note"]) for t in r["tasks"]] == [
+        (1, "done", 1, "approve"), (2, "done", 0, "approve")]
+    assert progress_cmds(out) == _baseline(1)
 
 
 def test_question_record_commands_run_against_progress_py(tmp_path):
@@ -651,3 +696,24 @@ def test_malformed_questions_are_kept(tmp_path):
         {"task": 1, "from": "implementer", "title": "untitled question", "task_text": "", "gap": "g",
          "options": ["add: x"], "recommend": ""}]
     assert r["tasks"][0]["state"] == "question"
+
+
+def test_malformed_question_fields_keep_their_text(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · implement": impl(questions=[
+        {"question": "What should empty input return?", "gap": "g"},
+        {"title": {"k": "v"}, "options": [{"add": "x"}, "leave out"]}])})
+    qs = out["result"]["questions"]
+    assert qs[0]["title"] == "untitled question"
+    assert qs[0]["gap"] == "g · question: What should empty input return?"
+    assert qs[1]["title"] == '{"k":"v"}'
+    assert qs[1]["options"] == ['{"add":"x"}', "leave out"]
+
+
+def test_distinct_untitled_fixer_questions_are_all_kept(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": fix(questions=[{"gap": "one"}, {"gap": "two"}]),
+                                        "Task 1 · review 2": review("approve")})
+    qs = out["result"]["questions"]
+    assert [(q["title"], q["gap"]) for q in qs] == [("untitled question", "one"),
+                                                    ("untitled question", "two")]
+    assert out["result"]["tasks"][0]["note"] == "2 questions · approve"

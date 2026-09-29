@@ -316,17 +316,40 @@ async function record(cmds, label, ph) {
 }
 
 // Keeps every question an agent returns, whatever its shape: a malformed one keeps its text.
+// A field outside the question's own keys joins the gap as `key: text`; a non-string value is
+// kept as JSON.
+const QUESTION_KEYS = ['task', 'from', 'title', 'task_text', 'gap', 'options', 'recommend']
+const UNTITLED = 'untitled question'
+
+function text(v) {
+  if (typeof v === 'string') return v
+  const j = JSON.stringify(v)
+  return j === undefined ? String(v) : j
+}
+
 function asked(list, from, n) {
   const items = Array.isArray(list) ? list : (list === undefined || list === null ? [] : [list])
   return items.map((x) => {
-    const o = x && typeof x === 'object' && !Array.isArray(x) ? x : { title: String(x) }
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x : { title: text(x) }
     const opts = Array.isArray(o.options) ? o.options : (o.options ? [o.options] : [])
+    const extra = Object.keys(o)
+      .filter((k) => !QUESTION_KEYS.includes(k) && o[k] !== undefined && o[k] !== null && o[k] !== '')
+      .map((k) => k + ': ' + text(o[k]))
     return {
-      task: n, from, title: o.title ? String(o.title) : 'untitled question',
-      task_text: String(o.task_text || ''), gap: String(o.gap || ''),
-      options: opts.map(String), recommend: String(o.recommend || ''),
+      task: n, from, title: o.title ? text(o.title) : UNTITLED,
+      task_text: o.task_text ? text(o.task_text) : '',
+      gap: [o.gap ? text(o.gap) : ''].concat(extra).filter((g) => g).join(' · '),
+      options: opts.map(text), recommend: o.recommend ? text(o.recommend) : '',
     }
   })
+}
+
+// A question with the same title as an earlier one is dropped, unless it has no title of its
+// own: untitled questions are told apart only by their text, so each one is kept.
+function addNew(qs, more) {
+  for (const x of more) {
+    if (x.title === UNTITLED || !qs.some((y) => y.title === x.title)) qs.push(x)
+  }
 }
 
 // A `plan defect` decline the fixer returned without a question becomes one.
@@ -416,9 +439,7 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
-    for (const x of asked(fx.questions, 'fixer', t.n)) {
-      if (!qs.some((y) => y.title === x.title)) qs.push(x)
-    }
+    addNew(qs, asked(fx.questions, 'fixer', t.n))
     planDefects(fx, qs, t.n)
     if (isSha(fx.head)) head = fx.head.trim()
     commits.push(...(fx.commits || []))
