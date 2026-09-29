@@ -18,9 +18,12 @@ def found(path, needles):
     return sum(1 for n in needles if flat(n) in body)
 
 
-def test_monitor_wakes_on_questions():
+def test_monitor_wakes_on_every_progress_event():
+    # Every progress line carries "state":"..."; a state list would silently skip the ones it
+    # leaves out (a question, the final review), so the filter names none.
     body = text(SKILL / "SKILL.md")
-    assert body.count("(done|failed|blocked|question|run_done|run_stopped)") == 1
+    assert body.count("| grep --line-buffered '\"state\":\"'") == 1
+    assert "grep -E --line-buffered" not in body
 
 
 def test_stop_rules_route_questions_by_mode():
@@ -63,7 +66,8 @@ def test_spec_lists_the_question_state():
         "questions_to",
         "[--questions-to orchestrator|user]",
         "questions:[{task,from,title,task_text,gap,options,recommend}]",
-        "done|failed|blocked|question|run_done|run_stopped",
+        "wakes on every progress event (`\"state\":\"`: task start, review, fix round, question, "
+        "final review, run end)",
     ]
     assert found(SPEC, needles) == 5
 

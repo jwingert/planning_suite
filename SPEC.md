@@ -395,8 +395,8 @@ path; never `git add -A` / `.`, never images, never secrets.
 1. Isolation: if already in a worktree on a feature branch, use it. Otherwise EnterWorktree (or
    ask when the user prefers working in place). Never run on main/master without consent.
 2. `prepare_run.py PLAN --json` → run.json. On exit 2, ask the user.
-3. Arm a Monitor on progress.jsonl filtered to
-   `done|failed|blocked|question|run_done|run_stopped`. On each event, re-render with `--progress`, republish the plan page to its URL, and post one
+3. Arm a Monitor on progress.jsonl that wakes on every progress event (`"state":"`: task
+   start, review, fix round, question, final review, run end). On each event, re-render with `--progress`, republish the plan page to its URL, and post one
    status line.
 4. Launch the Workflow with `scriptPath = <skill_dir>/workflow/execute_plan.js` and args. Store
    its run id in run.json (`workflow_run_id`). After an interruption in the same session, resume

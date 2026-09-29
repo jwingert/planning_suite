@@ -67,9 +67,11 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
    - `reviewer: claude` means Codex is not ready; say so in one line (`/codex:setup` fixes it;
      every prepare checks again).
 
-3. **Watch progress.** Arm a Monitor (timeout_ms 1800000, description `plan run <stem>`):
+3. **Watch progress.** Arm a Monitor (timeout_ms 1800000, description `plan run <stem>`) that
+   wakes on every progress event (task start, review, fix round, question, final review, run
+   end), so the page follows each step:
    ```
-   tail -n 0 -F RUN_DIR/progress.jsonl | grep -E --line-buffered '"state":"(done|failed|blocked|question|run_done|run_stopped)"'
+   tail -n 0 -F RUN_DIR/progress.jsonl | grep --line-buffered '"state":"'
    ```
    On each event:
    - `python3 PA/scripts/render_plan.py PLAN --progress RUN_DIR/progress.jsonl --out PAGE --json SIDE --repo-root REPO --base BASE`
