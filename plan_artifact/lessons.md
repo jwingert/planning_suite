@@ -11,6 +11,10 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-28 · Give every listed test an oracle independent of the code under test: injected truth or a hand count, never reported values. · 2026-09-26-functional-likelihood
 - 2026-09-28 · For every value a task saves, name the task that reads or displays it, or list that reader under Not in this plan. · 2026-09-26-functional-likelihood
 - 2026-09-28 · For each parsed input, state what malformed values (wrong type, negative, path-like) do in every consumer, not only in lint, and pin one test each. · 2026-09-28-plan-roadmap
-- 2026-09-28 · For each listed test, name one plausible wrong implementation it must fail, and include the fixture case that catches it. · 2026-09-28-plan-roadmap
+- 2026-09-29 · For each listed test, name one wrong implementation it must fail; give fixture values no default or alternate source shares. · 2026-09-28-plan-roadmap, 2026-09-28-multiphy-project-runs
 - 2026-09-28 · When a docs task restates behavior another task defines, copy that task's exact rule, edge cases included, rather than paraphrasing it. · 2026-09-28-plan-roadmap
 - 2026-09-28 · Name in Global Constraints which instruction wins when a session-wide convention (edit tags, headers) conflicts with a shipped-file rule. · 2026-09-28-plan-roadmap
+- 2026-09-29 · Give an edit-tag or header convention as one literal line to paste, and say which date and suffix fix rounds write. · 2026-09-28-multiphy-project-runs
+- 2026-09-29 · Make required tests import optional dependencies unconditionally, and state that a skipped required test fails the task. · 2026-09-28-multiphy-project-runs
+- 2026-09-29 · Derive every literal a test asserts from the code that sets it, citing its file:line, including behavior that predates the plan. · 2026-09-28-multiphy-project-runs
+- 2026-09-29 · When a display depends on how a value was produced, save the producing method beside it and branch on that, never on the value. · 2026-09-28-multiphy-project-runs
