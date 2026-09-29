@@ -82,7 +82,7 @@ attempts' files stay):
 | `task-N[-a<attempt>]-r1.json` | first review of Task N |
 | `task-N[-a<attempt>]-r<k+1>.json` | re-review after fix round k |
 | `OUT.json.raw.txt` | only when Codex ran and gave no parseable result |
-| `task-N-declined.md` | fixer (or the user overruling): declined findings with reasons; passed to every review of Task N |
+| `task-N-declined.md` | fixer, a user overruling, or a ruling: declined findings with reasons; passed to every review of Task N |
 | `final[-a<attempt>]-r1.json`, `-r2.json`, `final-declined.md` | the whole-branch review and its one fix round |
 
 The final fix round's report is `RUN_DIR/reports/final.md`.
@@ -100,12 +100,14 @@ The final fix round's report is `RUN_DIR/reports/final.md`.
 | last review `approve` | done | `approve` (plus any open counts) |
 | only low findings left | done | `open: N low` |
 | only medium left (fix rounds used up) | done | `open: N medium` |
+| done, and an agent asked questions | question | `N question(s) · <end note>`; the run stops (`run_stopped`) |
 | critical or high left | failed | `open: …`; the run stops (`run_stopped`) |
 | no review result (Codex and Claude both gave none) | failed | `no review result`; the run stops |
 | the fixer gave no result | failed | `fixer gave no result in round K`; the run stops |
 | the re-review after a fix gave no result | failed | `no review result after fix round K`; the run stops |
 
 An implementer that returns BLOCKED (or no result) ends the task `blocked` and stops the run.
+A blocked or failed task keeps its state; its questions still come back in the result.
 
 ## Final review
 

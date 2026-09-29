@@ -1,0 +1,55 @@
+import re
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1]
+SPEC = SKILL.parent / "SPEC.md"
+
+
+def text(path):
+    return re.sub(r"\s+", " ", path.read_text())
+
+
+def flat(s):
+    return re.sub(r"\s+", " ", s)
+
+
+def found(path, needles):
+    body = text(path)
+    return sum(1 for n in needles if flat(n) in body)
+
+
+def test_monitor_wakes_on_questions():
+    body = text(SKILL / "SKILL.md")
+    assert body.count("(done|failed|blocked|question|run_done|run_stopped)") == 1
+
+
+def test_stop_rules_route_questions_by_mode():
+    needles = [
+        "| task `question` | run stops after the task's fixes | rule it (Rulings) |",
+        "## Rulings",
+        "rule alone only on a `reading:` the task text supports or a `leave out:`",
+        "ruled by <orchestrator|user>: <ruling>",
+        "--questions-to user",
+        "{tasks, final, stopped_at, questions}",
+        "PushNotification",
+        "AskUserQuestion",
+    ]
+    assert found(SKILL / "SKILL.md", needles) == 8
+
+
+def test_review_and_retro_name_the_question_state():
+    n = found(SKILL / "references" / "review.md",
+              ["| question |", "its questions still come back in the result"])
+    n += found(SKILL / "references" / "retro.md", ["<q> question", "## Rulings"])
+    assert n == 4
+
+
+def test_spec_lists_the_question_state():
+    needles = [
+        "`blocked` `question` `skipped`",
+        "questions_to",
+        "[--questions-to orchestrator|user]",
+        "questions:[{task,from,title,task_text,gap,options,recommend}]",
+        "done|failed|blocked|question|run_done|run_stopped",
+    ]
+    assert found(SPEC, needles) == 5

@@ -19,13 +19,13 @@ record, in plan order, while you keep the plan page current and report to the us
 - `PLAN` = the plan's absolute path. `PLAN_URL` = its page: the `**View:**` line of the plan
   header (else ask). `PAGE`, `SIDE` = the rendered page and sidecar in the session scratchpad
   (`<scratchpad>/<plan-stem>.html` and `.json`).
-- Needs: python3 ≥ 3.9, git, the plan_artifact skill beside this one, and the Workflow,
-  Monitor, Artifact and EnterWorktree tools; optionally the Codex plugin (`openai-codex`, which
-  runs on node ≥ 18).
+- Needs: python3 ≥ 3.9, git, the plan_artifact skill beside this one, the Workflow, Monitor,
+  Artifact and EnterWorktree tools (AskUserQuestion, and PushNotification when available, for
+  runs whose questions go to the user); optionally the Codex plugin (`openai-codex`, node ≥ 18).
 
 | Script | Does |
 |---|---|
-| `scripts/prepare_run.py PLAN [--repo R] [--base SHA] [--carry-over] [--json]` | lint (files at the run's base), run folder, briefs, run.json; exit 1 lint / no test command / bad input, 2 run folder does not match |
+| `scripts/prepare_run.py PLAN [--repo R] [--base SHA] [--carry-over] [--questions-to orchestrator|user] [--json]` | lint (files at the run's base), run folder, briefs, run.json; exit 1 lint / no test command / bad input, 2 run folder does not match |
 | `scripts/progress.py RUN_DIR add\|show\|done\|summary --json` | the run's progress.jsonl |
 | `scripts/codex_review.py --check` / `--repo … --base … --out … --brief\|--plan …` | Codex review → JSON; exit 3 = no result |
 | `scripts/run_tests.py RUN_DIR start\|wait LOG` | the test command, detached; `wait` blocks ≤ 100 s, exits with its code or 124 = still running |
@@ -62,12 +62,14 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
    - Exit 1 `N uncommitted paths in REPO`: every review would report them as a high finding
      and fail each task, so the run refuses to start or resume. Show the list (task files are
      named) and ask the user to commit them or set them aside, or use a worktree (step 1).
+   - The user asks to rule questions themselves → add `--questions-to user`; run.json
+     `questions_to` keeps the mode for every resume and carry-over.
    - `reviewer: claude` means Codex is not ready; say so in one line (`/codex:setup` fixes it;
      every prepare checks again).
 
 3. **Watch progress.** Arm a Monitor (timeout_ms 1800000, description `plan run <stem>`):
    ```
-   tail -n 0 -F RUN_DIR/progress.jsonl | grep -E --line-buffered '"state":"(done|failed|blocked|run_done|run_stopped)"'
+   tail -n 0 -F RUN_DIR/progress.jsonl | grep -E --line-buffered '"state":"(done|failed|blocked|question|run_done|run_stopped)"'
    ```
    On each event:
    - `python3 PA/scripts/render_plan.py PLAN --progress RUN_DIR/progress.jsonl --out PAGE --json SIDE --repo-root REPO --base BASE`
@@ -98,10 +100,11 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
      the same args. In a new session: run step 2 again (it keeps run.json and reports the done
      tasks), then launch fresh with `script` and `done` filled in.
 
-5. **Report.** When the Workflow returns `{tasks, final, stopped_at}`:
+5. **Report.** When the Workflow returns `{tasks, final, stopped_at, questions}`:
    - one line per task: state, commits, verdict, `c/h/m/l`, fix rounds;
    - the final verdict, or where and why the run stopped (the task's report and last review);
-   - every open finding: severity, title, `file:line`.
+   - every open finding: severity, title, `file:line`;
+   - every question (task, title, options, the recommended one), then rule them (Rulings).
    Details: `references/review.md`.
 
 6. **Retro.** Read `references/retro.md`. Write `<plans>/<plan-stem>.retro.md` (per task: state,
@@ -134,7 +137,8 @@ For each task in plan order not in `done`:
    on every attempt), reads the plan context and the brief, writes the brief's tests first,
    implements, commits the task's files by path, then runs the test command detached and
    waits in bounded calls (`run_tests.py`: a suite can outlast one 10-min Bash call, and an
-   agent's result returns when its turn ends), writes `reports/task-N.md`. BLOCKED →
+   agent's result returns when its turn ends), writes `reports/task-N.md`; at a gap the task
+   text does not settle, it builds the rest around it and returns a question. BLOCKED →
    `blocked`, `run_stopped`, stop.
 2. **Review** the commits since the task base: a low-effort agent runs `codex_review.py …
    --brief --context` into `reviews/task-N-r<k>.json` (`task-N-a<attempt>-r<k>.json` from
@@ -145,13 +149,15 @@ For each task in plan order not in `done`:
    concrete cost; uncommitted changes at review are a high finding.
 3. **Fix** (`prompts/fixer.md`) while `needs-attention` with critical + high + medium > 0 and
    rounds < `max_fix_rounds`; the fixer may decline a finding with a reason citing the task text
-   or code (`reviews/task-N-declined.md`, passed to every review). Records `fixing`.
-4. **Record** `done` (approve, only low left, or only medium left with note `open: N medium`) or
-   `failed` (critical / high left, no review result, or a fixer with no result; the run stops).
+   or code (`reviews/task-N-declined.md`, passed to every review); a `plan defect` decline is
+   also a question. Records `fixing`.
+4. **Record** `done` (approve, only low left, or only medium left with note `open: N medium`),
+   `failed` (critical / high left, no review result, or a fixer with no result; the run stops)
+   or `question` (done with questions: the run stops after the task's fixes).
 
 Then a **final review** of the whole branch (`--plan`, from `base`), one fix round if it needs
-attention, and `run_done`. Agents never merge, push or touch other branches; implementers never
-start subagents and never stage images or secrets.
+attention, and `run_done`; final-review questions come back with `task: null`. Agents never
+merge, push or touch other branches; implementers never start subagents or stage images or secrets.
 
 ## Stop rules
 
@@ -159,6 +165,7 @@ start subagents and never stage images or secrets.
 |---|---|---|
 | task `blocked` | run stops | show the report's Concerns; ask the user; resume after the fix |
 | task `failed` | run stops | show the open findings; the user fixes the code, overrules, or edits the plan |
+| task `question` | run stops after the task's fixes | rule it (Rulings) |
 | plan edited mid-run | prepare_run exits 2 | ask: restore the plan, or continue with `--carry-over` |
 | Codex unavailable | Claude reviewer takes over | say so once |
 
@@ -172,10 +179,22 @@ runs again from its recorded base and its report.
   old base. `carried over:` lists the done tasks that stay done (brief, commit and dependencies
   unchanged); `runs again:` the rest. Re-render and republish the page, then launch.
 
+## Rulings
+
+Questions come back with `task` (`null`: final review), `from`, `title`, `task_text`, `gap`,
+`options` and `recommend`. run.json `questions_to` says who rules:
+- `orchestrator`: rule alone only on a `reading:` the task text supports or a `leave out:`;
+  an `add:`, a changed Decided item or data outside the repository goes to the user.
+- `user`: PushNotification when available, then AskUserQuestion, the recommended option first.
+Record each ruling in `RUN_DIR/reviews/task-N-declined.md` and `final-declined.md` as
+`- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>`. The task
+stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "ruled: <ruling>"`,
+then step 2 and launch. Code needed → edit the plan with plan_artifact, then **Plan edited**.
+Rule `task: null` questions before step 7.
+
 ## References
 
 - `references/review.md`: when a review result looks wrong, to explain an end state, or to
-  rerun a review by hand.
-- `references/retro.md`: at step 6.
+  rerun a review by hand; `references/retro.md`: at step 6.
 - `prompts/implementer.md`, `prompts/fixer.md`, `prompts/reviewer.md`: read by the Workflow's
   agents; read them yourself only to change how agents work.
