@@ -315,6 +315,29 @@ async function record(cmds, label, ph) {
   return r
 }
 
+// Keeps every question an agent returns, whatever its shape: a malformed one keeps its text.
+function asked(list, from, n) {
+  const items = Array.isArray(list) ? list : (list === undefined || list === null ? [] : [list])
+  return items.map((x) => {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x : { title: String(x) }
+    const opts = Array.isArray(o.options) ? o.options : (o.options ? [o.options] : [])
+    return {
+      task: n, from, title: o.title ? String(o.title) : 'untitled question',
+      task_text: String(o.task_text || ''), gap: String(o.gap || ''),
+      options: opts.map(String), recommend: String(o.recommend || ''),
+    }
+  })
+}
+
+// A `plan defect` decline the fixer returned without a question becomes one.
+function planDefects(fx, qs, n) {
+  for (const d of Array.isArray(fx.declined) ? fx.declined : []) {
+    if (!d || !String(d.reason || '').trim().startsWith('plan defect')) continue
+    if (qs.some((x) => x.title === String(d.title))) continue
+    qs.push({ task: n, from: 'fixer', title: String(d.title), task_text: '', gap: String(d.reason), options: [], recommend: '' })
+  }
+}
+
 // Codex (a low-effort relay) first when it is the reviewer; the Claude reviewer, at the default
 // effort, when Codex gives no review or is not the reviewer. null = no review after one retry.
 async function runReview(scope, k, base, head, ph, label) {
@@ -348,6 +371,7 @@ function outcome(rv) {
 
 phase('Tasks')
 const results = []
+const questions = []
 let stoppedAt = null
 let lastHead = null
 
@@ -360,6 +384,8 @@ for (const t of A.tasks) {
   if (late.length) log('Task ' + t.n + ' depends on Task ' + late.join(', Task ') + ', which is not done')
 
   const impl = await agent(implementPrompt(t), withEffort({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }, EXEC_EFFORT))
+  const qs = []
+  qs.push(...asked(impl && impl.questions, 'implementer', t.n))
   if (!impl || impl.status === 'BLOCKED') {
     const why = impl ? words((impl.concerns || [])[0] || (impl.deviations || [])[0] || 'see report', 10) : 'implementer returned no result'
     await record([
@@ -367,6 +393,7 @@ for (const t of A.tasks) {
       PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' blocked'),
     ], 'Task ' + t.n + ' · record', 'Tasks')
     results.push({ n: t.n, state: 'blocked', commits: impl ? impl.commits : [], verdict: null, counts: null, rounds: 0, note: why })
+    questions.push(...qs)
     stoppedAt = t.n
     log('Task ' + t.n + ' blocked: ' + why + ' · run stopped')
     break
@@ -389,6 +416,10 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
+    for (const x of asked(fx.questions, 'fixer', t.n)) {
+      if (!qs.some((y) => y.title === x.title)) qs.push(x)
+    }
+    planDefects(fx, qs, t.n)
     if (isSha(fx.head)) head = fx.head.trim()
     commits.push(...(fx.commits || []))
     const next = await runReview({ kind: 'task', task: t }, round + 1, base, head, 'Tasks', 'Task ' + t.n + ' · review ' + (round + 1))
@@ -401,21 +432,29 @@ for (const t of A.tasks) {
   }
 
   const end = failNote ? { state: 'failed', note: failNote } : outcome(rv)
+  let state = end.state
+  let note = end.note
+  if (state === 'done' && qs.length > 0) {
+    state = 'question'
+    note = qs.length + ' question' + (qs.length === 1 ? '' : 's') + ' · ' + end.note
+  }
   const sha = short(head)
   const cmds = [
-    PROGRESS + ' --task ' + t.n + ' --state ' + end.state + (sha ? ' --commit ' + sha : '') +
-      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(end.note),
+    PROGRESS + ' --task ' + t.n + ' --state ' + state + (sha ? ' --commit ' + sha : '') +
+      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(note),
   ]
-  if (end.state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
+  if (state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
+  if (state === 'question') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' questions'))
   await record(cmds, 'Task ' + t.n + ' · record', 'Tasks')
   results.push({
-    n: t.n, state: end.state, commits, verdict: rv ? rv.verdict : null, counts: rv ? rv.counts : null,
-    rounds: round, note: end.note,
+    n: t.n, state, commits, verdict: rv ? rv.verdict : null, counts: rv ? rv.counts : null,
+    rounds: round, note,
   })
+  questions.push(...qs)
   lastHead = head
-  log('Task ' + t.n + ' ' + end.state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
+  log('Task ' + t.n + ' ' + state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
     ' · ' + round + ' fix round' + (round === 1 ? '' : 's') + (failNote ? ' · ' + failNote : ''))
-  if (end.state === 'failed') {
+  if (state === 'failed' || state === 'question') {
     stoppedAt = t.n
     log('Run stopped at Task ' + t.n)
     break
@@ -423,7 +462,7 @@ for (const t of A.tasks) {
 }
 
 if (stoppedAt !== null) {
-  return { tasks: results, final: null, stopped_at: stoppedAt }
+  return { tasks: results, final: null, stopped_at: stoppedAt, questions }
 }
 
 // ------------------------------------------------------------------ final review
@@ -438,6 +477,9 @@ if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts)
   finalRounds = 1
   const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
   if (fx) {
+    const fq = asked(fx.questions, 'fixer', null)
+    planDefects(fx, fq, null)
+    questions.push(...fq)
     if (isSha(fx.head)) head = fx.head.trim()
     const again = await runReview(FINAL, 2, A.base, head, 'Final review', 'Final review 2')
     if (again) finalRv = again
@@ -456,4 +498,4 @@ log(finalNote)
 
 const final = finalRv ? { verdict: finalRv.verdict, counts: finalRv.counts, rounds: finalRounds } : null
 if (final && stale) final.note = stale
-return { tasks: results, final, stopped_at: null }
+return { tasks: results, final, stopped_at: null, questions }
