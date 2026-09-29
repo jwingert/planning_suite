@@ -37,6 +37,19 @@ def test_stop_rules_route_questions_by_mode():
     assert found(SKILL / "SKILL.md", needles) == 8
 
 
+def test_rulings_route_user_mode_and_escalate():
+    body = text(SKILL / "SKILL.md")
+    rulings = body.split("## Rulings", 1)[1].split("## References", 1)[0]
+    clauses = [
+        "- `orchestrator`: rule alone only on a `reading:` the task text supports or a"
+        " `leave out:`; an `add:`, a changed Decided item or data outside the repository"
+        " goes to the user.",
+        "- `user`: PushNotification when available, then AskUserQuestion, the recommended"
+        " option first.",
+    ]
+    assert [c for c in clauses if flat(c) not in rulings] == []
+
+
 def test_review_and_retro_name_the_question_state():
     n = found(SKILL / "references" / "review.md",
               ["| question |", "its questions still come back in the result"])
