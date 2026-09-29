@@ -1966,7 +1966,7 @@ def load(path: str, display_path: Optional[str] = None, repo_root: Optional[str]
 
 # --------------------------------------------------------------------------- progress file
 
-TASK_STATES = ("queued", "running", "review", "fixing", "done", "failed", "blocked", "skipped")
+TASK_STATES = ("queued", "running", "review", "fixing", "done", "failed", "blocked", "question", "skipped")
 RUN_STATES = ("run_started", "final_review", "run_done", "run_stopped")
 ACTIVE_STATES = ("running", "review", "fixing")
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -2692,6 +2692,9 @@ def progress_line(pr: Progress, task_ns: List[int]) -> str:
     for key in ("failed", "blocked"):
         if c[key]:
             parts.append(("%d %s" % (c[key], key), " pg-bad"))
+    if c["question"] and pr.current is None:
+        n = c["question"]
+        parts.append(("%d question%s" % (n, "" if n == 1 else "s"), " pg-warn"))
     if c["skipped"]:
         parts.append(("%d skipped" % c["skipped"], ""))
     if pr.state == "final_review":
@@ -3118,8 +3121,8 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
 
 def sidecar(m: Model, progress: Optional[Progress] = None) -> dict:
     """The page's facts as JSON. With ``progress``: ``progress`` (task number -> its state, commit,
-    verdict, findings, round and note) and ``run`` (started; done, failed, blocked and skipped as
-    task-number lists; current, total, state, base, updated)."""
+    verdict, findings, round and note) and ``run`` (started; done, failed, blocked, question and
+    skipped as task-number lists; current, total, state, base, updated)."""
     plan = m.plan
     data = {
         "version": 2,
@@ -3171,8 +3174,8 @@ def sidecar(m: Model, progress: Optional[Progress] = None) -> dict:
 
         data["progress"] = {str(n): dict(e) for n, e in pr.tasks.items()}
         data["run"] = {"started": pr.started, "done": ns("done"), "failed": ns("failed"), "current": pr.current,
-                       "blocked": ns("blocked"), "skipped": ns("skipped"), "total": pr.total, "state": pr.state,
-                       "base": pr.base, "updated": pr.updated}
+                       "blocked": ns("blocked"), "question": ns("question"), "skipped": ns("skipped"),
+                       "total": pr.total, "state": pr.state, "base": pr.base, "updated": pr.updated}
     states = stage_states(m, progress)
     if states:
         data["roadmap"] = {"project": m.roadmap.project, "path": os.path.basename(m.roadmap.path),
@@ -3399,11 +3402,12 @@ PROGRESS_CSS = r"""
 .pg-t{font-weight:600}
 .pg-p{white-space:nowrap}
 .pg-bad{color:var(--danger)}
+.pg-warn{color:var(--warn)}
 .pg-u{font-size:12.5px;line-height:1.35;color:var(--muted)}
 .pg-bar{display:flex;gap:3px;height:6px;margin-top:6px}
 .pg-seg{flex:1 1 0;min-width:0;border-radius:2px;background:var(--rule)}
 .pg-seg.running,.pg-seg.review{background:var(--muted)}
-.pg-seg.fixing{background:var(--warn)}
+.pg-seg.fixing,.pg-seg.question{background:var(--warn)}
 .pg-seg.done{background:var(--accent)}
 .pg-seg.failed,.pg-seg.blocked{background:var(--danger)}
 .pg-k{display:flex;align-items:center;gap:4px;margin-top:6px;font-size:12.5px;line-height:1.35;color:var(--muted)}
@@ -3414,7 +3418,7 @@ color:var(--muted)}
 .pg-st{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid var(--rule);border-radius:4px;
 background:var(--surface);color:var(--ink)}
 .pg-st .ic{width:14px;height:14px;vertical-align:0}
-.pg-st.fixing{color:var(--warn);border-color:var(--warn)}
+.pg-st.fixing,.pg-st.question{color:var(--warn);border-color:var(--warn)}
 .pg-st.done{color:var(--accent);border-color:var(--accent)}
 .pg-st.failed,.pg-st.blocked{color:var(--danger);border-color:var(--danger)}
 .pg-v{color:var(--ink)}
@@ -3434,7 +3438,7 @@ color:var(--muted);background:var(--surface)}
 .rm-bar{display:inline-flex;gap:2px;height:6px;width:48px}
 .rm-seg{flex:1 1 0;min-width:0;border-radius:2px;background:var(--rule)}
 .rm-seg.running,.rm-seg.review{background:var(--muted)}
-.rm-seg.fixing{background:var(--warn)}
+.rm-seg.fixing,.rm-seg.question{background:var(--warn)}
 .rm-seg.done{background:var(--accent)}
 .rm-seg.failed,.rm-seg.blocked{background:var(--danger)}
 .rm-k{font-variant-numeric:tabular-nums}
