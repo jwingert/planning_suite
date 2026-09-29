@@ -613,12 +613,13 @@ def test_carry_over_reruns_a_question_task_from_its_base(repo, plan):
     progress_add(run_dir, "--task", "2", "--state", "question")
     progress_add(run_dir, "--run", "--state", "run_stopped")
     plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
-    res = prep(plan, repo, "--carry-over")
+    res = prep(plan, repo, "--json", "--carry-over")
     assert res.returncode == 0, res.stderr
+    json.loads(res.stdout)
     ev = events(run_dir)
     assert [(e["task"], e["state"]) for e in ev] == [(None, "run_started"), (1, "done"), (2, "queued")]
     assert ev[2]["base"] == b2
-    assert "runs again: 2" in res.stderr + res.stdout
+    assert "runs again: 2" in res.stderr
 
 
 @needs_node
