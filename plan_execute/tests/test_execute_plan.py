@@ -141,6 +141,15 @@ def test_agents_return_questions(tmp_path):
         assert full["properties"]["questions"]["items"]["required"] == [
             "title", "task_text", "gap", "options", "recommend"]
         assert full["required"][-1] == "questions"
+        questions = full["properties"]["questions"]
+        assert questions["type"] == "array"
+        item = questions["items"]
+        assert item["type"] == "object"
+        assert list(item["properties"]) == ["title", "task_text", "gap", "options", "recommend"]
+        assert {k: v["type"] for k, v in item["properties"].items()} == {
+            "title": "string", "task_text": "string", "gap": "string", "options": "array",
+            "recommend": "string"}
+        assert item["properties"]["options"]["items"] == {"type": "string"}
 
 
 def test_prompts_ask_for_questions(tmp_path):

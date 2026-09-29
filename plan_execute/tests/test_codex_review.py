@@ -242,7 +242,8 @@ def test_implementer_prompt_asks_instead_of_guessing():
 def test_fixer_prompt_turns_a_plan_defect_decline_into_a_question():
     text = (SCRIPTS.parent / "prompts" / "fixer.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
-    items = ("Every decline whose reason starts",
+    items = ("Every decline whose reason starts `plan defect` is also a question: return it in "
+             "`questions`",
              "is also a question",
              "Finish every other finding first",
              "- question: <finding title>",
