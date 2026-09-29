@@ -778,9 +778,18 @@ def test_gap_review_sections_reach_the_prompt(gctx):
     assert res.returncode == 0, res.stderr
     prompt = (s["tmp"] / "gaps.prompt.md").read_text(encoding="utf-8")
     text = GAP_REVIEW.read_text(encoding="utf-8")
-    assert prompt.startswith(codex_review.GAPS_FRAME)
-    assert "\n".join(codex_review.md_sections(text, ("Checklist",))) in prompt
-    assert "\n".join(codex_review.md_sections(text, ("Output",))) in prompt
+    # Expected values are cut from the file by plain string slicing and the frame is the
+    # brief's wording, so neither comes from the code under test.
+    frame = ("Check the plan below before anyone implements it. Read the code it names in this "
+             "repository; change nothing and do not run the test command. A gap is a place where "
+             "an implementer following one task's text would have to guess, or would need "
+             "behavior the plan does not state. Use the checklist, report each gap once in the "
+             "output format, and answer with nothing else.")
+    checklist = text[text.index("## Checklist"):text.index("## Output")].rstrip()
+    output = text[text.index("## Output"):text.index("## After the check")].rstrip()
+    assert prompt.startswith(frame + "\n\n" + checklist + "\n\n" + output + "\n\n")
+    assert "   does, or that it may fail loudly for a rerun." in checklist
+    assert "  the gap needs new behavior" in output
     assert "Decisions file:\n" + LEAN_DECISIONS.read_text(encoding="utf-8") in prompt
     assert "Plan:\n" in prompt and "### Task 1" in prompt
     assert prompt.count("## Run it") == 0 and prompt.count("## Plan View") == 0
@@ -851,6 +860,24 @@ def test_gaps_refuses_review_flags(gctx, flag):
     res = gap_run(s, flag, value)
     assert res.returncode == 2
     assert "--gaps does not take" in res.stderr and flag in res.stderr
+
+
+@pytest.mark.parametrize("extra", [["--check", "--base", "abc123"], ["--base", ""],
+                                   ["--effort", "high", "--check"]])
+def test_gaps_refuses_review_flags_with_check_or_empty_value(gctx, extra):
+    s = gctx
+    res = gap_run(s, *extra)
+    assert res.returncode == 2
+    flag = [f for f in extra if f.startswith("--") and f != "--check"][0]
+    assert "--gaps does not take " + flag in res.stderr
+
+
+def test_checklist_empty_or_with_check_needs_gaps(ctx):
+    s = ctx
+    for extra in (["--checklist", ""], ["--check", "--decisions", str(GAP_REVIEW)]):
+        res = review(s, "--brief", s["brief"], *extra)
+        assert res.returncode == 2, extra
+        assert "needs --gaps" in res.stderr, extra
 
 
 def test_review_flags_need_gaps(ctx):

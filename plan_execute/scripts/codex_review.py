@@ -708,16 +708,24 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.timeout is not None and args.timeout <= 0:
         ap.error("--timeout must be positive")
+    # A flag given at all (even as an empty value) belongs to one mode; refuse it in the other
+    # before --check can answer.
+    if args.gaps:
+        taken = [f for f, v in (("--base", args.base), ("--brief", args.brief),
+                                ("--context", args.context), ("--declined", args.declined),
+                                ("--effort", args.effort)) if v is not None]
+        if taken:
+            ap.error("--gaps does not take " + ", ".join(taken))
+    else:
+        stray = [f for f, v in (("--checklist", args.checklist), ("--decisions", args.decisions))
+                 if v is not None]
+        if stray:
+            ap.error("%s needs --gaps" % ", ".join(stray))
     if args.check:
         ok, msg, _ = check()
         print(msg)
         return 0 if ok else 1
     if args.gaps:
-        taken = [f for f, v in (("--base", args.base), ("--brief", args.brief),
-                                ("--context", args.context), ("--declined", args.declined),
-                                ("--effort", args.effort)) if v]
-        if taken:
-            ap.error("--gaps does not take " + ", ".join(taken))
         missing = [f for f, v in (("--repo", args.repo), ("--plan", args.plan),
                                   ("--checklist", args.checklist), ("--out", args.out)) if not v]
         if missing:
@@ -727,9 +735,6 @@ def main(argv=None) -> int:
         except ReviewError as exc:
             sys.stderr.write("codex_review.py: error: %s\n" % exc)
             return 1
-    stray = [f for f, v in (("--checklist", args.checklist), ("--decisions", args.decisions)) if v]
-    if stray:
-        ap.error("%s needs --gaps" % ", ".join(stray))
     if args.brief and args.plan:
         ap.error("argument --plan: not allowed with argument --brief")
     missing = [f for f, v in (("--repo", args.repo), ("--base", args.base), ("--out", args.out))
