@@ -513,6 +513,10 @@ def test_progress_line_counts_questions_in_amber():
     page = rp.render_html(model(), progress(lines)[0])
     assert hook(page, "progress").startswith("progress 1 of 5 done · 1 question · run stopped")
     assert page.count('<span class="pg-p pg-warn">1 question</span>') == 1
+    warn = [body for sel, body in css_rules(rp.PROGRESS_CSS)
+            if any(s.strip() == ".pg-warn" for s in sel.split(","))]
+    assert warn and all(set(re.findall(r"var\(--([\w-]+)\)", b)) == {"warn"} for b in warn)
+    assert all("color:var(--warn)" in b.replace(" ", "") for b in warn)
 
 
 def test_question_count_yields_to_the_active_task():
