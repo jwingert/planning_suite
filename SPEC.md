@@ -343,7 +343,7 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
 - Focus text for `--brief` (task scope, `TASK_FRAME`): "Review the commits since <base> as the
   implementation of the task below", then a numbered checklist with severities that it calls
   material despite the plugin's no-style rule: spec and exact values (high / critical), tests
-  under their names (high), tests that would catch a wrong implementation (high / medium,
+  under their names (high), tests that assert what their items state, with no tests asked beyond the list (high / medium,
   titled `test: ...`), callers found by read-only grep (high), named inputs (medium), scope
   (medium), written conventions (medium), quality and docs with a concrete cost (medium, else
   low), performance only where named; taste stays out. Failure in real use is judged simple

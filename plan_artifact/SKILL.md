@@ -102,9 +102,9 @@ for `python3` (setup: `<skill>/scripts/measure/README.md`).
    `**View:** <url>` to the plan header (it does not change `sha8`). After every plan edit,
    repeat step 4 and republish to the same URL (same `file_path` in this session; in a new
    session `read` the URL, then publish with `url`).
-6. **Hand off:** the link; one line from the sidecar `counts.tasks · counts.files ·
-   counts.flags · counts.decisions · counts.assumptions`; then
-   "Approve and I'll run it with plan_execute." On approval, hand PLAN to plan_execute.
+6. **Hand off:** the link; one sidecar line `counts.tasks · counts.files · counts.flags ·
+   counts.decisions · counts.assumptions`; the test table (`references/plan_format.md` §6);
+   then "Approve and I'll run it with plan_execute." On approval, hand PLAN to plan_execute.
 
 ## The one rule
 

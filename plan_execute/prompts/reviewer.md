@@ -21,10 +21,12 @@ Change no file in the repository and make no commit.
    every Review Focus line (branch scope: its input handled and pinned by a test; interfaces
    between tasks match).
 4. Check each item against the diff: present, exact (verbatim values), and tested.
-5. Tests: each listed test exists under its name. For each, name one plausible wrong
-   implementation it would still pass. Also weak: asserts only that nothing raises, asserts on
-   mocks or on the code's own output, skipped or xfail, a fixture that makes it pass
-   trivially. Title these findings `test: ...`.
+5. Tests: each listed test exists under its name and asserts the value its Tests item
+   states. Weak: asserts only that nothing raises, asserts on mocks or on the code's own
+   output, skipped or xfail, a fixture that makes it pass trivially. The listed tests are the
+   approved test gate: do not construct wrong implementations to attack a test, and do not
+   ask for a test the specification does not list (an unlisted input counts only under step 7
+   or as failure in real use). Title these findings `test: ...`.
 6. Callers: for each changed signature, return value or behaviour, `git grep` / `grep -rn` its
    callers outside the diff and confirm they still work.
 7. Inputs the specification names (edge cases, errors, empty input): trace each through the
@@ -63,7 +65,7 @@ several weak ones; state inferences as inferences and keep confidence honest.
 - **critical:** data loss or corruption, a security hole, a crash or wrong result on the main
   path, or the task's core requirement not met.
 - **high:** a required behaviour or exact value wrong or missing; an existing caller broken; a
-  listed test missing, or not testing what its name says; uncommitted changes at review; a
+  listed test missing, or not asserting what its Tests item states; uncommitted changes at review; a
   Review Focus line no test pins; an interface between tasks that differs.
 - **medium:** a named input (or a Review Focus line's input) mishandled; a failure in real use
   that needs repair (it leaves something wrong recorded, or a rerun cannot succeed);

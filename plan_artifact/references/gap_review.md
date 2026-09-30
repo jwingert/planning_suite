@@ -25,8 +25,7 @@ python3 <skill>/../plan_execute/scripts/codex_review.py --gaps --repo REPO --pla
 5. A Do step that contradicts the code it names (a signature, a pinned test, a constant, a line
    limit), read from the files.
 6. A removed or renamed id whose other uses are missing from Files.
-7. A listed test whose oracle is the code under test, or that a plausible wrong implementation
-   passes.
+7. A listed test whose oracle is the code under test.
 8. A value saved with no reader, or read with no writer.
 9. A doc that restates another task's rule in other words, or promises more than the code
    checks.

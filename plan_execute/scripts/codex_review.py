@@ -36,7 +36,7 @@ MCP servers off: the folder's bin/codex, first on the companion's PATH, runs the
 letters, digits, _ and - gets no flag. A failed listing, a server still enabled afterwards, or no
 codex on PATH only warns; the review runs either way.
 The focus asks Codex for a numbered checklist with severities: spec, listed tests and whether
-they would catch a wrong implementation, callers, named inputs, scope, written conventions,
+they assert what their items state, callers, named inputs, scope, written conventions,
 quality and docs with a concrete cost (plus Review Focus and task interfaces for --plan, whose
 focus carries the plan's Goal, Global Constraints, Review Focus and every task section). It
 tells Codex not to run the test command (its read-only sandbox cannot; the implementer and
@@ -99,11 +99,12 @@ def _frame(what: str, extra: str = "", tail: str = "") -> str:
         "signatures), Interface and Done-when check is present and exact. high; critical when "
         "the core requirement is unmet.\n"
         "2. Tests exist under their listed names. high when missing.\n"
-        "3. Tests would catch a wrong implementation: for each listed test, name one plausible "
-        "wrong implementation it would still pass. Also weak: asserts only that nothing raises, "
+        "3. Tests assert what their listed items state. Weak: asserts only that nothing raises, "
         "asserts on mocks or on the code's own output, skipped or xfail, a fixture that makes it "
-        "pass trivially. high when a listed test does not test what its name says; medium when "
-        "weaker than specified. Title these `test: ...`.\n"
+        "pass trivially. The listed tests are the approved gate: do not construct wrong "
+        "implementations to attack a test, and do not ask for tests the %(w)s does not list. "
+        "high when a listed test does not assert what its item states; medium when weaker than "
+        "specified. Title these `test: ...`.\n"
         "4. Callers outside the diff: search the repo (read-only git grep / rg) for callers of "
         "every changed signature, return value or behaviour. high when a caller breaks.\n"
         "5. Inputs the %(w)s names (edge cases, errors, empty input): trace each through the "

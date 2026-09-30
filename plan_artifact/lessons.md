@@ -11,7 +11,6 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-28 · Give every listed test an oracle independent of the code under test: injected truth or a hand count, never reported values. · 2026-09-26-functional-likelihood
 - 2026-09-29 · For each added state or file, name how every reader (reviewers, resume, carry-over) handles it, or list that reader under Not in this plan. · 2026-09-26-functional-likelihood, 2026-09-28-plan-questions
 - 2026-09-28 · For each parsed input, state what malformed values (wrong type, negative, path-like) do in every consumer, not only in lint, and pin one test each. · 2026-09-28-plan-roadmap
-- 2026-09-29 · For each listed test, name one wrong implementation it must fail; give fixture values no default or alternate source shares. · 2026-09-28-plan-roadmap, 2026-09-28-multiphy-project-runs
 - 2026-09-28 · When a docs task restates behavior another task defines, copy that task's exact rule, edge cases included, rather than paraphrasing it. · 2026-09-28-plan-roadmap
 - 2026-09-28 · Name in Global Constraints which instruction wins when a session-wide convention (edit tags, headers) conflicts with a shipped-file rule. · 2026-09-28-plan-roadmap
 - 2026-09-29 · Give an edit-tag or header convention as one literal line to paste, and say which date and suffix fix rounds write. · 2026-09-28-multiphy-project-runs
@@ -30,5 +29,4 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-30 · Make a pre-check read the same subset (mask, split, exclusions) as the step it guards, and test data that varies only outside it. · 2026-09-29-nfc-batch359-encoding
 - 2026-09-30 · When a new flag only means something with another, make it imply that flag and test the direct call without the token. · 2026-09-29-nfc-batch359-encoding
 - 2026-09-30 · When a fixture literal encodes a positional format, count the target field's index from the format's spec and state it beside the literal. · 2026-09-30-codex-review-mcp-leak
-- 2026-09-30 · For each guard the failure model names, list a test that fails when only that guard is removed. · 2026-09-30-codex-review-mcp-leak
 - 2026-09-30 · When isolating a child process, list the inherited env vars that would redirect it elsewhere and clear them. · 2026-09-30-codex-review-mcp-leak

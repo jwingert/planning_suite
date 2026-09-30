@@ -108,10 +108,11 @@ RUBRIC = [
      "Interface and Done-when check is present and exact.",
      "high; critical when the core requirement is unmet."),
     ("2. Tests exist under their listed names.", "high when missing."),
-    ("3. Tests would catch a wrong implementation: for each listed test, name one plausible "
-     "wrong implementation it would still pass.",
-     "high when a listed test does not test what its name says; medium when weaker than "
+    ("3. Tests assert what their listed items state.",
+     "high when a listed test does not assert what its item states; medium when weaker than "
      "specified. Title these `test: ...`."),
+    ("The listed tests are the approved gate: do not construct wrong implementations to attack "
+     "a test", ""),
     ("asserts only that nothing raises, asserts on mocks or on the code's own output, skipped "
      "or xfail, a fixture that makes it pass trivially", ""),
     ("4. Callers outside the diff: search the repo (read-only git grep / rg) for callers of every "
@@ -178,7 +179,7 @@ def test_claude_reviewer_prompt_carries_the_rubric():
     text = (SCRIPTS.parent / "prompts" / "reviewer.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
     for item in ("`git -C <repo> status --porcelain`", "`uncommitted changes at review`",
-                 "name one plausible wrong implementation it would still pass",
+                 "do not construct wrong implementations to attack a test",
                  "Title these findings `test: ...`", "callers outside the diff",
                  "Scope: a change the specification does not ask for",
                  "(`AGENTS.md` / `CLAUDE.md`", "Global Constraints",

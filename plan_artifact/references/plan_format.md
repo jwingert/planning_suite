@@ -318,6 +318,29 @@ underline that opens the definition.
 - The Tests tile counts distinct test names per task: `def test_…` in code blocks plus the
   backticked `test_…` names that start `**Tests:**` items.
 
+### Which tests
+
+- A **core** test pins one behaviour the Asked line, a Decided item or a Review Focus line needs,
+  on the input a user actually gives. Write one per such behaviour.
+- An **edge** test pins a rare input. List one only when its failure would silently lose or
+  corrupt data or give a wrong result, or the user asked for it. A loud failure (it raises or
+  refuses, a rerun fixes it) gets no test.
+- Never add a test to catch a hypothetical wrong implementation of another test's code.
+
+### Test table
+
+At the handoff (SKILL.md step 6), post every listed test in one chat table, in task order:
+
+| Task | Test | Checks (input → expected) | Why it gates | Kind |
+|---|---|---|---|---|
+| 2 | `test_key_ignores_dict_order` | reordered dict → same key | D3: cache hits across callers | core |
+
+- **Why it gates** names the Asked clause, the `D` / `R` id or the Review Focus line it serves.
+  A test with no such reason is cut before the table is posted.
+- The user cuts or adds tests in reply; edit the plan, then lint, render and republish. The
+  approved table is the whole test gate: plan_execute's reviewers check these tests and ask for
+  no others.
+
 ## 7. Sizing tasks
 
 - A task = the smallest unit with its own test cycle (failing test → code → passing test) that

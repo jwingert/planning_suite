@@ -78,8 +78,8 @@ these for the retro.
 - **critical:** data loss or corruption, security hole, crash or wrong result on the main path,
   core requirement not met.
 - **high:** required behaviour or exact value wrong or missing; existing caller broken; a listed
-  test missing or not testing what its name says (it would pass a plausible wrong
-  implementation); uncommitted changes at review (added by `codex_review.py`, or by the
+  test missing or not asserting what its Tests item states (the listed tests are the approved
+  gate; reviews ask for no others); uncommitted changes at review (added by `codex_review.py`, or by the
   Claude reviewer at `prompts/reviewer.md` step 1; it stands even when declined); a Review
   Focus line no test pins; an interface between tasks that differs.
 - **medium:** a named input mishandled; a realistic error path unhandled; a test weaker than
