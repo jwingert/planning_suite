@@ -32,8 +32,9 @@ trees of runs whose codex_review.py has exited. Without /proc the review runs as
 warning.
 MCP servers off: the folder's bin/codex, first on the companion's PATH, runs the real codex with
 -c features.plugins=false and -c mcp_servers.<name>.enabled=false for every server
-`codex mcp list --json` names (10 s limit each listing). A failed listing, a server still enabled
-afterwards, or no codex on PATH only warns; the review runs either way.
+`codex mcp list --json` names (10 s limit each listing); a name with characters other than
+letters, digits, _ and - gets no flag. A failed listing, a server still enabled afterwards, or no
+codex on PATH only warns; the review runs either way.
 The focus asks Codex for a numbered checklist with severities: spec, listed tests and whether
 they would catch a wrong implementation, callers, named inputs, scope, written conventions,
 quality and docs with a concrete cost (plus Review Focus and task interfaces for --plan, whose
