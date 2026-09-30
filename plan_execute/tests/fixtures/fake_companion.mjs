@@ -10,9 +10,19 @@
 //                               json fence)
 //   FAKE_CODEX_ARGV=<file>      write the received argv (JSON array) here
 //   FAKE_CODEX_PID=<file>       write this process's pid here
+//   FAKE_CODEX_ENV=<file>       write {CLAUDE_PLUGIN_DATA, PLAN_SUITE_CODEX_OWNER, PATH, ppid} here
+//                               (null for an unset variable; ppid = this process's parent)
+//   FAKE_CODEX_BROKER=<dir>     adversarial-review and task: before any output, start a detached
+//                               stand-in broker (pid in <dir>/broker.pid) that runs
+//                               `codex app-server` found through PATH, as the plugin does; write
+//                               state/fake-0/broker.json in $CLAUDE_PLUGIN_DATA; wait up to 10 s
+//                               for <dir>/mcp.pid, then go on as before
+//   FAKE_CODEX_BROKER_RECORD=1  write the same broker.json with pid 0 and start nothing
 // codex_review.py reads the review handler's option list to see whether --effort is accepted:
 // async function handleReviewCommand · valueOptions: ["base", "scope", "model", "effort", "cwd"],
 import fs from "node:fs";
+import path from "node:path";
+import {spawn} from "node:child_process";
 
 const argv = process.argv.slice(2);
 if (process.env.FAKE_CODEX_PID) {
@@ -21,7 +31,51 @@ if (process.env.FAKE_CODEX_PID) {
 if (process.env.FAKE_CODEX_ARGV) {
   fs.writeFileSync(process.env.FAKE_CODEX_ARGV, JSON.stringify(argv));
 }
+if (process.env.FAKE_CODEX_ENV) {
+  const env = (k) => (process.env[k] === undefined ? null : process.env[k]);
+  fs.writeFileSync(process.env.FAKE_CODEX_ENV, JSON.stringify({
+    CLAUDE_PLUGIN_DATA: env("CLAUDE_PLUGIN_DATA"),
+    PLAN_SUITE_CODEX_OWNER: env("PLAN_SUITE_CODEX_OWNER"),
+    PATH: env("PATH"),
+    ppid: process.ppid,
+  }));
+}
 const sub = argv[0];
+
+const BROKER_SCRIPT = `
+const fs = require("node:fs");
+const path = require("node:path");
+const {spawn} = require("node:child_process");
+spawn("codex", ["app-server"], {env: process.env, stdio: "ignore"});
+fs.writeFileSync(path.join(process.env.FAKE_CODEX_BROKER, "broker.pid"), String(process.pid));
+setInterval(() => {}, 1000);
+`;
+
+function writeBrokerRecord(pid) {
+  const data = process.env.CLAUDE_PLUGIN_DATA;
+  if (!data) {
+    return;
+  }
+  const dir = path.join(data, "state", "fake-0");
+  fs.mkdirSync(dir, {recursive: true});
+  fs.writeFileSync(path.join(dir, "broker.json"), JSON.stringify({pid, sessionDir: null}));
+}
+
+if (sub === "adversarial-review" || sub === "task") {
+  if (process.env.FAKE_CODEX_BROKER) {
+    const dir = process.env.FAKE_CODEX_BROKER;
+    const broker = spawn(process.execPath, ["-e", BROKER_SCRIPT],
+                         {detached: true, stdio: "ignore", env: process.env});
+    broker.unref();
+    writeBrokerRecord(broker.pid);
+    const end = Date.now() + 10000;
+    while (Date.now() < end && !fs.existsSync(path.join(dir, "mcp.pid"))) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } else if (process.env.FAKE_CODEX_BROKER_RECORD === "1") {
+    writeBrokerRecord(0);
+  }
+}
 
 const DEFAULT_RESULT = {
   verdict: "needs-attention",

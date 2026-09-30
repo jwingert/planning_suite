@@ -13,6 +13,7 @@ SCRIPTS = SKILL / "scripts"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FAKE_PA = FIXTURES / "fake_plan_artifact"
 FAKE_COMPANION = FIXTURES / "fake_companion.mjs"
+FAKE_CODEX_BIN = FIXTURES / "fake_codex"
 LEAN_PLAN = FIXTURES / "2026-09-24-temp-units.md"
 LEAN_DECISIONS = FIXTURES / "2026-09-24-temp-units.decisions.md"
 REAL_PA_SCRIPTS = SKILL.parent / "plan_artifact" / "scripts"
@@ -33,8 +34,10 @@ def base_env(**extra):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PLAN_ARTIFACT_DIR"] = str(FAKE_PA)
     env["CODEX_COMPANION"] = str(FAKE_COMPANION)
+    env["PATH"] = str(FAKE_CODEX_BIN) + os.pathsep + env.get("PATH", "")
     for k in ("FAKE_CODEX_READY", "FAKE_CODEX_MODE", "FAKE_CODEX_RESULT", "FAKE_CODEX_ARGV",
-              "FAKE_CODEX_PID", "FAKE_CODEX_GAPS", "CODEX_REVIEW_TIMEOUT"):
+              "FAKE_CODEX_PID", "FAKE_CODEX_GAPS", "CODEX_REVIEW_TIMEOUT", "FAKE_CODEX_ENV",
+              "FAKE_CODEX_BROKER", "FAKE_CODEX_BROKER_RECORD", "PLAN_SUITE_CODEX_OWNER"):
         env.pop(k, None)
     for k, v in extra.items():
         if v is None:

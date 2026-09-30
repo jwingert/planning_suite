@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// Test double for the `codex` binary the Codex plugin's broker starts. Leading `-c <value>`
+// pairs are flags; the rest is the subcommand.
+//   app-server with FAKE_CODEX_BROKER=<dir>: writes its pid to <dir>/app-server.pid and its
+//     argv (after the script path) to <dir>/app-server.argv.json; starts a stand-in for a Codex
+//     MCP server in its own session with no marker in its environment (pid in <dir>/mcp.pid);
+//     stays alive.
+//   app-server without FAKE_CODEX_BROKER: exits 0.
+//   anything else: prints `fake codex: unsupported` and the arguments to stderr, exits 2.
+const fs = require("node:fs");
+const path = require("node:path");
+const {spawn} = require("node:child_process");
+
+const argv = process.argv.slice(2);
+let i = 0;
+while (argv[i] === "-c" && i + 1 < argv.length) {
+  i += 2;
+}
+const sub = argv.slice(i);
+
+if (sub[0] === "app-server") {
+  const dir = process.env.FAKE_CODEX_BROKER;
+  if (!dir) {
+    process.exit(0);
+  }
+  fs.writeFileSync(path.join(dir, "app-server.pid"), String(process.pid));
+  fs.writeFileSync(path.join(dir, "app-server.argv.json"), JSON.stringify(argv));
+  const mcp = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"],
+                    {detached: true, stdio: "ignore", env: {PATH: process.env.PATH}});
+  fs.writeFileSync(path.join(dir, "mcp.pid"), String(mcp.pid));
+  setInterval(() => {}, 1000);
+} else {
+  process.stderr.write("fake codex: unsupported " + JSON.stringify(argv) + "\n");
+  process.exit(2);
+}

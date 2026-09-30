@@ -23,6 +23,13 @@ top-level `profile` is set; otherwise exit 3 before Codex runs.
 --context FILE: plan text that binds every task (Goal, Global Constraints, the task list), put
 before the task text. Timeout: --timeout, else env CODEX_REVIEW_TIMEOUT, else 20 min; on a timeout or a
 signal the companion's whole process group is killed.
+Private broker: each review and gap check runs the companion with CLAUDE_PLUGIN_DATA set to a new
+plan-codex-* folder in the temp dir and PLAN_SUITE_CODEX_OWNER=pid:start:folder, so the plugin
+starts a broker only that run uses. Afterwards (result, no result, timeout or signal) every
+process carrying that marker, and every descendant, gets SIGTERM, then SIGKILL after 5 s (a
+survivor is reported), and the folder goes. Every review, gap check and check() first stops the
+trees of runs whose codex_review.py has exited. Without /proc the review runs as before, with a
+warning.
 The focus asks Codex for a numbered checklist with severities: spec, listed tests and whether
 they would catch a wrong implementation, callers, named inputs, scope, written conventions,
 quality and docs with a concrete cost (plus Review Focus and task interfaces for --plan, whose
@@ -43,7 +50,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
+from typing import List, NamedTuple, Optional
 
 SEVERITIES = ("critical", "high", "medium", "low")
 VERDICTS = ("approve", "needs-attention")
@@ -55,6 +65,12 @@ REVIEW_TIMEOUT = 20 * 60      # seconds; env CODEX_REVIEW_TIMEOUT overrides
 CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 SETUP_TIMEOUT = 120
 EXIT_NO_RESULT = 3
+OWNER_ENV = "PLAN_SUITE_CODEX_OWNER"   # pid:start:folder of the run that owns a process
+PRIVATE_PREFIX = "plan-codex-"         # a run's private CLAUDE_PLUGIN_DATA folder in the temp dir
+SESSION_PREFIX = "cxc-"                # a broker's session folder in the temp dir
+STOP_WAIT = 5.0               # seconds between SIGTERM and SIGKILL
+KILL_WAIT = 1.0               # seconds to wait after SIGKILL
+PROC = Path("/proc")          # read at call time (tests replace it)
 
 def _frame(what: str, extra: str = "", tail: str = "") -> str:
     """The review focus head for a task or the plan; `{base}` is filled in by build_focus."""
@@ -198,7 +214,8 @@ def node_bin():
 
 
 def check():
-    """(ok, message, companion_path_or_None)."""
+    """(ok, message, companion_path_or_None). Stops the trees of exited earlier runs first."""
+    sweep_stale()
     comp = find_companion()
     if comp is None:
         return False, "unavailable: Codex plugin not installed (no codex-companion.mjs)", None
@@ -448,14 +465,210 @@ def _kill_group(proc, sig) -> None:
         pass
 
 
-def run_companion(cmd, timeout):
+def _read_stat(pid):
+    """(state, ppid, starttime) from PROC/<pid>/stat, or None when it cannot be read. The
+    fields after the last `)` are, by index (proc(5)): 0 state, 1 ppid, 19 starttime."""
+    try:
+        text = (PROC / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    fields = text[text.rindex(")") + 1:].split()
+    return fields[0], int(fields[1]), fields[19]
+
+
+def owner_token(pid: int) -> Optional[str]:
+    """"<pid>:<starttime>" of a process, or None when its stat cannot be read."""
+    st = _read_stat(pid)
+    return None if st is None else "%d:%s" % (pid, st[2])
+
+
+class Isolation(NamedTuple):
+    env: dict       # the companion's environment: private CLAUDE_PLUGIN_DATA and the marker
+    root: Path      # the private plan-codex-* folder
+    owner: str      # owner_token of this process
+
+
+def isolate(repo: str) -> Optional[Isolation]:
+    """A private CLAUDE_PLUGIN_DATA folder and owner marker for one companion run (the plugin
+    keys its broker by that folder), or None without /proc. os.environ is left unchanged.
+    `repo` is the repository the companion reviews."""
+    if not (PROC / "self" / "stat").is_file():
+        sys.stderr.write("codex_review.py: no /proc; the Codex review runs without a private "
+                         "broker and may leave MCP servers running\n")
+        return None
+    root = Path(tempfile.mkdtemp(prefix=PRIVATE_PREFIX))
+    owner = owner_token(os.getpid())
+    # written first: a signal before run_companion's handlers leaves a folder the next sweep removes
+    (root / "owner").write_text(owner + "\n", encoding="utf-8")
+    env = dict(os.environ)
+    env["CLAUDE_PLUGIN_DATA"] = str(root)
+    env[OWNER_ENV] = owner + ":" + str(root)
+    return Isolation(env, root, owner)
+
+
+def _proc_pids() -> list:
+    return [int(e.name) for e in PROC.iterdir() if e.name.isdigit()]
+
+
+def _owner_values(environ: bytes) -> list:
+    key = OWNER_ENV.encode() + b"="
+    return [item[len(key):].decode("utf-8", "replace") for item in environ.split(b"\0")
+            if item.startswith(key)]
+
+
+def _alive(pid: int, start: str) -> bool:
+    st = _read_stat(pid)
+    return st is not None and st[2] == start and st[0] != "Z"
+
+
+def _signal_alive(pids, starts, sig) -> None:
+    for pid in pids:
+        if _alive(pid, starts[pid]):
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def _wait_gone(pids, starts, seconds: float) -> list:
+    """The pids still alive after polling every 0.1 s for up to `seconds`."""
+    end = time.monotonic() + seconds
+    while True:
+        left = [p for p in pids if _alive(p, starts[p])]
+        if not left or time.monotonic() >= end:
+            return left
+        time.sleep(0.1)
+
+
+def stop_owned(owners: List[str]) -> int:
+    """SIGTERM, then SIGKILL, every process whose OWNER_ENV names one of `owners` ("pid:start")
+    and every descendant of one, collected before any signal; never this process. Returns how
+    many processes the set held; a survivor of SIGKILL is reported on stderr."""
+    if not owners:
+        return 0
+    prefixes = tuple(o + ":" for o in owners)
+    stats, marked = {}, set()
+    for pid in _proc_pids():
+        try:
+            environ = (PROC / str(pid) / "environ").read_bytes()
+        except OSError:
+            continue
+        st = _read_stat(pid)
+        if st is None:
+            continue
+        stats[pid] = st
+        if any(v.startswith(prefixes) for v in _owner_values(environ)):
+            marked.add(pid)
+    children = {}
+    for pid, st in stats.items():
+        children.setdefault(st[1], []).append(pid)
+    todo, found = list(marked), set()
+    while todo:
+        pid = todo.pop()
+        if pid in found:
+            continue
+        found.add(pid)
+        todo.extend(children.get(pid, []))
+    found.discard(os.getpid())
+    pids = sorted(found)
+    starts = {p: stats[p][2] for p in pids}
+    _signal_alive(pids, starts, signal.SIGTERM)
+    left = _wait_gone(pids, starts, STOP_WAIT)
+    if left:
+        _signal_alive(left, starts, signal.SIGKILL)
+        left = _wait_gone(left, starts, KILL_WAIT)
+    if left:
+        sys.stderr.write("codex_review.py: %d process(es) still running after SIGKILL: %s\n"
+                         % (len(left), " ".join(str(p) for p in left)))
+    return len(pids)
+
+
+def _remove_private(root: Path) -> None:
+    """Remove a private folder and the cxc-* session folders in the temp dir its broker.json
+    files name."""
+    tmp = Path(tempfile.gettempdir())
+    for record in root.glob("state/*/broker.json"):
+        try:
+            data = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        session = data.get("sessionDir") if isinstance(data, dict) else None
+        if isinstance(session, str):
+            sd = Path(session)
+            if sd.parent == tmp and sd.name.startswith(SESSION_PREFIX):
+                shutil.rmtree(sd, ignore_errors=True)
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def release(iso: Optional[Isolation]) -> None:
+    """Stop every process of this run's private broker and remove its folder. Safe to repeat."""
+    if iso is None:
+        return
+    n = stop_owned([iso.owner])
+    if n == 0 and next(iso.root.glob("state/*/broker.json"), None) is not None:
+        sys.stderr.write("codex_review.py: a Codex broker ran but no process carries "
+                         "PLAN_SUITE_CODEX_OWNER; it may still be running\n")
+    _remove_private(iso.root)
+
+
+def _stale(owner: str) -> bool:
+    """An owner "pid:start" is stale when that pid is gone or now has another start time; an
+    unreadable stat of an existing pid is not stale."""
+    pid = owner.split(":", 1)[0]
+    if not (PROC / pid).exists():
+        return True
+    token = owner_token(int(pid))
+    return token is not None and token != owner
+
+
+def sweep_stale() -> int:
+    """Stop the process trees of earlier runs whose codex_review.py has exited, and remove
+    their private folders. Returns how many processes were stopped."""
+    if not (PROC / "self" / "stat").is_file():
+        return 0
+    tmp = Path(tempfile.gettempdir())
+    roots = {}
+    for pid in _proc_pids():
+        try:
+            environ = (PROC / str(pid) / "environ").read_bytes()
+        except OSError:
+            continue
+        for value in _owner_values(environ):
+            parts = value.split(":", 2)
+            if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+                continue
+            roots.setdefault(parts[0] + ":" + parts[1], set()).add(parts[2])
+    stale = sorted(o for o in roots if _stale(o))
+    total = stop_owned(stale)
+    for owner in stale:
+        for root in sorted(roots[owner]):
+            path = Path(root)
+            if path.parent == tmp and path.name.startswith(PRIVATE_PREFIX):
+                _remove_private(path)
+    for folder in sorted(tmp.glob(PRIVATE_PREFIX + "*")):
+        try:
+            owner = (folder / "owner").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"\d+:\d+", owner) and _stale(owner):
+            _remove_private(folder)
+    if total > 0:
+        sys.stderr.write("codex_review.py: stopped %d process(es) left by earlier Codex reviews\n"
+                         % total)
+    return total
+
+
+def run_companion(cmd, timeout, iso=None):
     """(returncode, stdout, stderr); returncode None on timeout. The companion runs in its own
-    process group; a timeout, SIGTERM, SIGHUP or SIGINT kills that whole group."""
+    process group; a timeout, SIGTERM, SIGHUP or SIGINT kills that whole group. With `iso` the
+    companion gets iso.env, and afterwards (or on a signal) release(iso) stops its private
+    broker and removes the folder."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=True)
+                            start_new_session=True, env=iso.env if iso else None)
 
     def on_signal(signum, _frame):
         _kill_group(proc, signal.SIGKILL)
+        release(iso)
         sys.stderr.write("codex_review.py: stopped by signal %d; companion killed\n" % signum)
         os._exit(128 + signum)
 
@@ -473,6 +686,7 @@ def run_companion(cmd, timeout):
             out, err = proc.communicate()
         return None, out or "", err or ""
     finally:
+        release(iso)
         for s, handler in previous.items():
             signal.signal(s, handler)
 
@@ -606,7 +820,9 @@ def review(args) -> int:
             return EXIT_NO_RESULT
     cmd.append(focus)
     timeout = args.timeout or float(os.environ.get("CODEX_REVIEW_TIMEOUT") or REVIEW_TIMEOUT)
-    code, stdout, stderr = run_companion(cmd, timeout)
+    sweep_stale()
+    iso = isolate(repo)
+    code, stdout, stderr = run_companion(cmd, timeout, iso)
     result = parse_result(stdout) if code is not None else None
     if result is None:
         raw_path.write_text("exit: %s\n--- stdout\n%s\n--- stderr\n%s\n" % (
@@ -668,7 +884,9 @@ def gaps(args) -> int:
     if args.model:
         cmd += ["--model", args.model]
     timeout = args.timeout or float(os.environ.get("CODEX_REVIEW_TIMEOUT") or REVIEW_TIMEOUT)
-    code, stdout, stderr = run_companion(cmd, timeout)
+    sweep_stale()
+    iso = isolate(repo)
+    code, stdout, stderr = run_companion(cmd, timeout, iso)
     result = parse_gaps(stdout) if code is not None else None
     if result is None:
         raw_path.write_text("exit: %s\n--- stdout\n%s\n--- stderr\n%s\n" % (
