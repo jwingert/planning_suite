@@ -27,9 +27,25 @@ python3 SKILL/scripts/codex_review.py --repo REPO --base SHA --out OUT.json --pl
   write (caches, capture temp files) is not a finding.
 - `--declined`: the declined-findings file; every review of the task (or of the branch) gets it.
 - `--timeout`: seconds before Codex is given up (default 1200, or `$CODEX_REVIEW_TIMEOUT`). The
-  Workflow passes 540, under the Bash tool's 10-minute cap.
+  Workflow passes 480, under the Bash tool's 10-minute cap.
 - A SIGTERM, SIGHUP or SIGINT to `codex_review.py` kills the companion's process group, so a
   cut-off review never writes OUT.json late.
+- Private broker: each review and gap check runs the companion with `CLAUDE_PLUGIN_DATA` set
+  to a new `plan-codex-*` folder in the temp dir, so the plugin starts a broker only that run
+  uses; your own `/codex` broker is never reused or stopped.
+- MCP servers off: a `codex` shim first on `PATH` adds `-c features.plugins=false` and
+  `-c mcp_servers.<name>.enabled=false` for each server `codex mcp list --json` names; a name
+  with characters other than letters, digits, `_` and `-` gets no flag. A server still
+  enabled, a failed listing or no `codex` on `PATH` → a stderr warning; the review runs.
+- Teardown: after a result, no result, a timeout, or a SIGTERM, SIGHUP or SIGINT, every
+  process whose environment carries this run's `PLAN_SUITE_CODEX_OWNER`, and every
+  descendant, gets SIGTERM, then SIGKILL after 5 s, and a stderr warning names any survivor;
+  then the private folder goes.
+- Sweep: every review, gap check and `--check` (and so every prepare) first stops the trees
+  of runs whose `codex_review.py` has exited, such as one killed by SIGKILL, and removes their
+  `plan-codex-*` folders; stderr says `stopped N process(es) left by earlier Codex reviews`.
+- Without `/proc` (not Linux) the review runs as before, with one warning, and may leave MCP
+  servers running.
 
 | exit | meaning |
 |---|---|
