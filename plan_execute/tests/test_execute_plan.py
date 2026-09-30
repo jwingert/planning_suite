@@ -180,7 +180,7 @@ def test_codex_review_prompt_and_effort(tmp_path):
     assert call["effort"] == "low"
     assert call["schema"] == ["codex_ok", "verdict", "counts", "path"]
     p = call["prompt"]
-    assert ("python3 '/skills/plan_execute/scripts/codex_review.py' --repo '/r' --base '%s' --out '%s/reviews/task-1-r1.json' --brief '%s/briefs/task-1.md' --context '%s' --declined '%s/reviews/task-1-declined.md' --timeout 540"
+    assert ("python3 '/skills/plan_execute/scripts/codex_review.py' --repo '/r' --base '%s' --out '%s/reviews/task-1-r1.json' --brief '%s/briefs/task-1.md' --context '%s' --declined '%s/reviews/task-1-declined.md' --timeout 480"
             % ("a" * 40, RUN, RUN, CONTEXT, RUN)) in p
     assert "timeout 600000 ms" in p
     assert "Exit 3" in p and "codex_ok = false" in p
@@ -197,8 +197,8 @@ def test_efforts_reach_every_role(tmp_path):
     assert by["Task 1 · fix 1"]["effort"] == "medium"
     assert by["Final fix"]["effort"] == "medium"
     assert by["Task 1 · review 1"]["effort"] == "low"
-    assert " --effort 'high' --timeout 540" in by["Task 1 · review 1"]["prompt"]
-    assert " --effort 'xhigh' --timeout 540" in by["Final review 1"]["prompt"]
+    assert " --effort 'high' --timeout 480" in by["Task 1 · review 1"]["prompt"]
+    assert " --effort 'xhigh' --timeout 480" in by["Final review 1"]["prompt"]
 
 
 def test_claude_fallback_reviews_run_at_the_review_efforts(tmp_path):

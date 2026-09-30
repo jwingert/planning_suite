@@ -29,7 +29,8 @@ STALE = "4999999:1"            # above the kernel's pid_max: never a live pid
 def fake_codex_first(monkeypatch):
     monkeypatch.setenv("PATH", str(FAKE_CODEX_BIN) + os.pathsep + os.environ.get("PATH", ""))
     for k in ("PLAN_SUITE_CODEX_OWNER", "FAKE_CODEX_ENV", "FAKE_CODEX_BROKER",
-              "FAKE_CODEX_BROKER_RECORD"):
+              "FAKE_CODEX_BROKER_RECORD", "FAKE_CODEX_MCP", "FAKE_CODEX_MCP_FAIL",
+              "FAKE_CODEX_MCP_ODD", "FAKE_CODEX_LIST_ENV", "FAKE_CODEX_APPSERVER_ARGV"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -437,3 +438,100 @@ def test_marker_stays_out_of_the_callers_environment(repo):
     finally:
         codex_review.release(iso)
     assert iso.root.exists() is False
+
+
+def test_mcp_off_flags_signature():
+    Opt, List = typing.Optional, typing.List
+    assert typing.get_type_hints(codex_review.mcp_off_flags) == {
+        "codex": str, "repo": str, "env": Opt[dict], "return": List[str]}
+
+
+def test_listings_carry_the_marker(repo, tmp_path, monkeypatch):
+    listed = tmp_path / "list.txt"
+    monkeypatch.setenv("FAKE_CODEX_LIST_ENV", str(listed))
+    iso = codex_review.isolate(str(repo))
+    try:
+        lines = listed.read_text().splitlines()
+        assert len(lines) == 2
+        assert [line == iso.env["PLAN_SUITE_CODEX_OWNER"] for line in lines] == [True, True]
+    finally:
+        codex_review.release(iso)
+
+
+def test_enabled_other_than_false_counts_as_enabled(repo, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_CODEX_MCP", "nems-db")
+    monkeypatch.setenv("FAKE_CODEX_MCP_ODD", "1")
+    iso = codex_review.isolate(str(repo))
+    try:
+        assert "MCP servers still enabled: nems-db" in capsys.readouterr().err
+    finally:
+        codex_review.release(iso)
+
+
+def test_shim_adds_plugins_off_and_one_flag_per_server(repo, tmp_path, monkeypatch):
+    argv_file = tmp_path / "argv.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_MCP", "nems-db,node_repl")
+    monkeypatch.setenv("FAKE_CODEX_APPSERVER_ARGV", str(argv_file))
+    iso = codex_review.isolate(str(repo))
+    try:
+        res = subprocess.run([str(iso.root / "bin" / "codex"), "app-server"], env=iso.env,
+                             capture_output=True, text=True, timeout=30)
+        assert res.returncode == 0, res.stderr
+        recorded = [json.loads(line) for line in argv_file.read_text().splitlines()]
+        assert recorded == [["-c", "features.plugins=false",
+                             "-c", "mcp_servers.nems-db.enabled=false",
+                             "-c", "mcp_servers.node_repl.enabled=false", "app-server"]]
+    finally:
+        codex_review.release(iso)
+
+
+def test_app_server_starts_through_the_shim(rv, tmp_path, procs):
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    try:
+        res = review(rv, FAKE_CODEX_BROKER=tree, FAKE_CODEX_MCP="nems-db")
+    finally:
+        track_tree(tree, procs)
+    assert res.returncode == 0, res.stderr
+    assert json.loads((tree / "app-server.argv.json").read_text()) == [
+        "-c", "features.plugins=false", "-c", "mcp_servers.nems-db.enabled=false", "app-server"]
+    assert "still enabled" not in res.stderr
+
+
+def test_plugin_servers_need_the_plugins_flag(rv):
+    assert codex_review.mcp_off_flags(str(FAKE_CODEX_BIN / "codex"), str(rv["repo"])) == [
+        "-c", "features.plugins=false", "-c", "mcp_servers.nems-db.enabled=false",
+        "-c", "mcp_servers.node_repl.enabled=false"]
+    res = review(rv)
+    assert res.returncode == 0, res.stderr
+    assert "cua_repl" not in res.stderr
+
+
+def test_dotted_server_name_gets_no_flag_and_a_warning(rv, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MCP", "nems-db,a.b")
+    assert codex_review.mcp_off_flags(str(FAKE_CODEX_BIN / "codex"), str(rv["repo"])) == [
+        "-c", "features.plugins=false", "-c", "mcp_servers.nems-db.enabled=false"]
+    res = review(rv, FAKE_CODEX_MCP="nems-db,a.b")
+    assert res.returncode == 0, res.stderr
+    assert "MCP servers still enabled: a.b" in res.stderr
+
+
+def test_listing_failure_warns_and_review_runs(rv, monkeypatch):
+    monkeypatch.setenv("FAKE_CODEX_MCP_FAIL", "1")
+    assert codex_review.mcp_off_flags(str(FAKE_CODEX_BIN / "codex"), str(rv["repo"])) == [
+        "-c", "features.plugins=false"]
+    res = review(rv, FAKE_CODEX_MCP_FAIL=1)
+    assert res.returncode == 0, res.stderr
+    assert "could not list MCP servers" in res.stderr
+
+
+def test_no_codex_on_path_warns_and_skips_the_shim(repo, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    iso = codex_review.isolate(str(repo))
+    try:
+        assert iso is not None
+        assert (iso.root / "bin" / "codex").exists() is False
+        assert iso.env["PATH"] == str(tmp_path / "empty")
+        assert "codex not found on PATH" in capsys.readouterr().err
+    finally:
+        codex_review.release(iso)

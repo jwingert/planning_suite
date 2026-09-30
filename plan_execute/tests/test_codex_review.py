@@ -354,9 +354,15 @@ def test_non_utf8_path_with_quotepath_off_is_reported_not_fatal(ctx):
     assert found[0]["body"] == "?? caf�.txt"
 
 
-def test_git_status_leaves_room_under_the_bash_cap():
-    # execute_plan.js passes --timeout 540; the companion gets 10 s more to die; Bash caps at 600
-    assert codex_review.GIT_STATUS_TIMEOUT + 540 + 10 < 600
+def test_review_fits_under_the_bash_cap():
+    # sweep and teardown each wait once; the companion gets 10 s to die; 30 s for start-up and
+    # /proc scans; the Bash tool caps a command at 600 s
+    js = (SKILL / "workflow" / "execute_plan.js").read_text(encoding="utf-8")
+    c = int(re.search(r"const CODEX_TIMEOUT = (\d+)", js).group(1))
+    assert c == 480
+    cr = codex_review
+    assert (cr.GIT_STATUS_TIMEOUT + 2 * cr.MCP_LIST_TIMEOUT + 2 * (cr.STOP_WAIT + cr.KILL_WAIT)
+            + c + 10 + 30 <= 600) is True
 
 
 def test_focus_tells_codex_not_to_run_the_tests(ctx):

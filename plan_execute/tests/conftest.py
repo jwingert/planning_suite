@@ -37,7 +37,9 @@ def base_env(**extra):
     env["PATH"] = str(FAKE_CODEX_BIN) + os.pathsep + env.get("PATH", "")
     for k in ("FAKE_CODEX_READY", "FAKE_CODEX_MODE", "FAKE_CODEX_RESULT", "FAKE_CODEX_ARGV",
               "FAKE_CODEX_PID", "FAKE_CODEX_GAPS", "CODEX_REVIEW_TIMEOUT", "FAKE_CODEX_ENV",
-              "FAKE_CODEX_BROKER", "FAKE_CODEX_BROKER_RECORD", "PLAN_SUITE_CODEX_OWNER"):
+              "FAKE_CODEX_BROKER", "FAKE_CODEX_BROKER_RECORD", "PLAN_SUITE_CODEX_OWNER",
+              "FAKE_CODEX_MCP", "FAKE_CODEX_MCP_FAIL", "FAKE_CODEX_MCP_ODD", "FAKE_CODEX_LIST_ENV",
+              "FAKE_CODEX_APPSERVER_ARGV"):
         env.pop(k, None)
     for k, v in extra.items():
         if v is None:

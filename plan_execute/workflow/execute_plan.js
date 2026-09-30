@@ -44,7 +44,7 @@ const REVIEW_EFFORT = effortArg('review_effort')
 const FINAL_REVIEW_EFFORT = effortArg('final_review_effort')
 const withEffort = (opts, e) => (e ? { ...opts, effort: e } : opts)
 const codexEffort = (e) => (e === 'max' ? 'xhigh' : e)
-const CODEX_TIMEOUT = 540 // seconds; codex_review.py gives up before the Bash tool's 600 s cap
+const CODEX_TIMEOUT = 480 // seconds; codex_review.py gives up before the Bash tool's 600 s cap
 const ATTEMPT = Number.isInteger(A.attempt) && A.attempt > 1 ? A.attempt : 1
 const TAG = ATTEMPT > 1 ? '-a' + ATTEMPT : ''
 const strip = (s) => String(s).replace(/\/+$/, '')

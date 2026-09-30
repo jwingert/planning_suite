@@ -30,6 +30,10 @@ process carrying that marker, and every descendant, gets SIGTERM, then SIGKILL a
 survivor is reported), and the folder goes. Every review, gap check and check() first stops the
 trees of runs whose codex_review.py has exited. Without /proc the review runs as before, with a
 warning.
+MCP servers off: the folder's bin/codex, first on the companion's PATH, runs the real codex with
+-c features.plugins=false and -c mcp_servers.<name>.enabled=false for every server
+`codex mcp list --json` names (10 s limit each listing). A failed listing, a server still enabled
+afterwards, or no codex on PATH only warns; the review runs either way.
 The focus asks Codex for a numbered checklist with severities: spec, listed tests and whether
 they would catch a wrong implementation, callers, named inputs, scope, written conventions,
 quality and docs with a concrete cost (plus Review Focus and task interfaces for --plan, whose
@@ -46,6 +50,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -71,6 +76,8 @@ SESSION_PREFIX = "cxc-"                # a broker's session folder in the temp d
 STOP_WAIT = 5.0               # seconds between SIGTERM and SIGKILL
 KILL_WAIT = 1.0               # seconds to wait after SIGKILL
 PROC = Path("/proc")          # read at call time (tests replace it)
+MCP_LIST_TIMEOUT = 10         # seconds for one `codex mcp list --json`
+SAFE_SERVER = re.compile(r"[A-Za-z0-9_-]+\Z")   # server names codex accepts in a -c key
 
 def _frame(what: str, extra: str = "", tail: str = "") -> str:
     """The review focus head for a task or the plan; `{base}` is filled in by build_focus."""
@@ -130,7 +137,7 @@ DIRTY_TITLE = "uncommitted changes at review"
 DIRTY_LINES = 20              # porcelain lines quoted in the uncommitted-changes finding
 DIRTY_ADVICE = ("commit by path what the task needs; never delete a file this run did not "
                 "create; the review covers committed code only")
-GIT_STATUS_TIMEOUT = 15       # seconds; with --timeout 540 the script stays under 600 s
+GIT_STATUS_TIMEOUT = 15       # seconds; with --timeout 480 the script stays under 600 s
 SANDBOX_RULE = ("Your sandbox is read-only: a test that fails only because it cannot write "
                 "(caches, capture temp files) is not a finding.")
 TEST_RULE = ("Do not run the test command: the implementer and the fixer run it every round, "
@@ -491,7 +498,9 @@ class Isolation(NamedTuple):
 def isolate(repo: str) -> Optional[Isolation]:
     """A private CLAUDE_PLUGIN_DATA folder and owner marker for one companion run (the plugin
     keys its broker by that folder), or None without /proc. os.environ is left unchanged.
-    `repo` is the repository the companion reviews."""
+    `repo` is the repository the companion reviews. With codex on PATH, the folder's bin/codex
+    shim (first on the companion's PATH) adds mcp_off_flags to every codex call, and a second
+    listing through it warns about servers still enabled."""
     if not (PROC / "self" / "stat").is_file():
         sys.stderr.write("codex_review.py: no /proc; the Codex review runs without a private "
                          "broker and may leave MCP servers running\n")
@@ -503,7 +512,71 @@ def isolate(repo: str) -> Optional[Isolation]:
     env = dict(os.environ)
     env["CLAUDE_PLUGIN_DATA"] = str(root)
     env[OWNER_ENV] = owner + ":" + str(root)
+    real = shutil.which("codex")
+    if real is None:
+        sys.stderr.write("codex_review.py: codex not found on PATH; MCP servers not switched off\n")
+        return Isolation(env, root, owner)
+    # listed with the marker in env: the sweep finds a listing cut off by a signal
+    flags = mcp_off_flags(real, repo, env)
+    shim = root / "bin" / "codex"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\nexec " + " ".join(shlex.quote(a) for a in [real] + flags)
+                    + ' "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    env["PATH"] = str(root / "bin") + os.pathsep + env.get("PATH", os.defpath)
+    servers, why = _list_mcp([str(shim)], repo, env)
+    if servers is None:
+        _warn_no_listing(why)
+    else:
+        on = [s["name"] for s in servers if s.get("enabled") is not False]
+        if on:
+            sys.stderr.write("codex_review.py: MCP servers still enabled: %s; the review stops "
+                             "them when it ends\n" % ", ".join(on))
     return Isolation(env, root, owner)
+
+
+def _list_mcp(codex_cmd, repo, env):
+    """(servers, None) from `<codex_cmd> mcp list --json`, each a dict with a string "name", or
+    (None, why) when the listing fails, times out or prints anything else."""
+    try:
+        proc = subprocess.run(list(codex_cmd) + ["mcp", "list", "--json"], cwd=repo, env=env,
+                              capture_output=True, text=True, timeout=MCP_LIST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, "timed out after %d s" % MCP_LIST_TIMEOUT
+    except OSError as e:
+        return None, str(e)
+    if proc.returncode != 0:
+        tail = (proc.stderr or "").strip().splitlines()
+        return None, "exit %d%s" % (proc.returncode, (": " + tail[-1]) if tail else "")
+    try:
+        servers = json.loads(proc.stdout)
+    except ValueError:
+        servers = None
+    if not (isinstance(servers, list) and all(
+            isinstance(s, dict) and isinstance(s.get("name"), str) for s in servers)):
+        return None, "unexpected output"
+    return servers, None
+
+
+def _warn_no_listing(why: str) -> None:
+    sys.stderr.write("codex_review.py: could not list MCP servers (%s); they may start in the "
+                     "review\n" % why)
+
+
+def mcp_off_flags(codex: str, repo: str, env: Optional[dict] = None) -> List[str]:
+    """The `-c` flags that start Codex with plugins off and every configured MCP server disabled.
+    The listing runs with plugins off, so plugin servers are not listed (codex refuses a flag for
+    them); a name codex would refuse in a `-c` key (dotted, quoted) gets no flag. A failed
+    listing warns on stderr and leaves only the plugins flag."""
+    flags = ["-c", "features.plugins=false"]
+    servers, why = _list_mcp([codex] + flags, repo, env)
+    if servers is None:
+        _warn_no_listing(why)
+        return flags
+    for s in servers:
+        if SAFE_SERVER.match(s["name"]):
+            flags += ["-c", "mcp_servers.%s.enabled=false" % s["name"]]
+    return flags
 
 
 def _proc_pids() -> list:

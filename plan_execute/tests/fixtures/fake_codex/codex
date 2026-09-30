@@ -5,22 +5,70 @@
 //     argv (after the script path) to <dir>/app-server.argv.json; starts a stand-in for a Codex
 //     MCP server in its own session with no marker in its environment (pid in <dir>/mcp.pid);
 //     stays alive.
-//   app-server without FAKE_CODEX_BROKER: exits 0.
+//   app-server without FAKE_CODEX_BROKER: appends its argv (after the script path) as one JSON
+//     line to the file FAKE_CODEX_APPSERVER_ARGV names (when set); exits 0.
+//   mcp list --json: the config servers are FAKE_CODEX_MCP split on `,` (default
+//     nems-db,node_repl); the listing adds cua_repl unless the flag features.plugins=false was
+//     given. A flag mcp_servers.<name>.enabled=false whose name contains `.` or is not a config
+//     server prints `Error: failed to load bootstrap configuration` to stderr and exits 1, as
+//     codex-cli 0.153.4 does. Otherwise prints a JSON list of {name, enabled} in listed order,
+//     enabled false when that name's flag was given, else true.
+//     FAKE_CODEX_MCP_FAIL=1: prints `boom` to stderr, exits 1.
+//     FAKE_CODEX_MCP_ODD=1: every enabled is the string "false".
+//     FAKE_CODEX_LIST_ENV=<file>: appends one line, its PLAN_SUITE_CODEX_OWNER (empty when unset).
 //   anything else: prints `fake codex: unsupported` and the arguments to stderr, exits 2.
 const fs = require("node:fs");
 const path = require("node:path");
 const {spawn} = require("node:child_process");
 
 const argv = process.argv.slice(2);
+const flags = [];
 let i = 0;
 while (argv[i] === "-c" && i + 1 < argv.length) {
+  flags.push(argv[i + 1]);
   i += 2;
 }
 const sub = argv.slice(i);
 
-if (sub[0] === "app-server") {
+function mcpList() {
+  const record = process.env.FAKE_CODEX_LIST_ENV;
+  if (record) {
+    fs.appendFileSync(record, (process.env.PLAN_SUITE_CODEX_OWNER || "") + "\n");
+  }
+  if (process.env.FAKE_CODEX_MCP_FAIL === "1") {
+    process.stderr.write("boom\n");
+    process.exit(1);
+  }
+  const config = (process.env.FAKE_CODEX_MCP || "nems-db,node_repl").split(",");
+  const prefix = "mcp_servers.";
+  const suffix = ".enabled=false";
+  const off = new Set();
+  for (const f of flags) {
+    if (f.startsWith(prefix) && f.endsWith(suffix) && f.length > prefix.length + suffix.length) {
+      const name = f.slice(prefix.length, f.length - suffix.length);
+      if (name.includes(".") || !config.includes(name)) {
+        process.stderr.write("Error: failed to load bootstrap configuration\n");
+        process.exit(1);
+      }
+      off.add(name);
+    }
+  }
+  const listed = flags.includes("features.plugins=false") ? config : config.concat(["cua_repl"]);
+  const odd = process.env.FAKE_CODEX_MCP_ODD === "1";
+  process.stdout.write(JSON.stringify(listed.map(
+    (name) => ({name, enabled: odd ? "false" : !off.has(name)}))) + "\n");
+  process.exit(0);
+}
+
+if (sub.length === 3 && sub[0] === "mcp" && sub[1] === "list" && sub[2] === "--json") {
+  mcpList();
+} else if (sub[0] === "app-server") {
   const dir = process.env.FAKE_CODEX_BROKER;
   if (!dir) {
+    const record = process.env.FAKE_CODEX_APPSERVER_ARGV;
+    if (record) {
+      fs.appendFileSync(record, JSON.stringify(argv) + "\n");
+    }
     process.exit(0);
   }
   fs.writeFileSync(path.join(dir, "app-server.pid"), String(process.pid));
