@@ -16,8 +16,11 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-28 · Name in Global Constraints which instruction wins when a session-wide convention (edit tags, headers) conflicts with a shipped-file rule. · 2026-09-28-plan-roadmap
 - 2026-09-29 · Give an edit-tag or header convention as one literal line to paste, and say which date and suffix fix rounds write. · 2026-09-28-multiphy-project-runs
 - 2026-09-29 · Make required tests import optional dependencies unconditionally, and state that a skipped required test fails the task. · 2026-09-28-multiphy-project-runs
-- 2026-09-29 · Derive every literal a test asserts from the code that sets it, citing its file:line, including behavior that predates the plan. · 2026-09-28-multiphy-project-runs
+- 2026-09-29 · Derive every literal and lookup path (dict keys, attribute chains) a test uses from the code that sets it, citing file:line, including pre-plan behavior. · 2026-09-28-multiphy-project-runs, 2026-09-29-multiphy-runs-followups
 - 2026-09-29 · When a display depends on how a value was produced, save the producing method beside it and branch on that, never on the value. · 2026-09-28-multiphy-project-runs
 - 2026-09-29 · When a Do step pins code that fills defaults (a placeholder title, empty string), check each default against every dedupe key and the failure model. · 2026-09-28-plan-questions
 - 2026-09-29 · For each CLI mode, state the check order (incompatible flags, early exits like --check, value choices) and that an explicit empty value counts as supplied. · 2026-09-28-plan-questions
 - 2026-09-29 · When a test fakes an external tool, make the fake resolve and read every path argument the way the real tool does. · 2026-09-28-plan-questions
+- 2026-09-29 · For a test that asserts one refusal, list every earlier check on the path from its entry point and make the fixture pass each. · 2026-09-29-multiphy-runs-followups
+- 2026-09-29 · To test an ordering or locking guarantee, observe state at the guarded call (a spy on the lock or writer), never only after it returns. · 2026-09-29-multiphy-runs-followups
+- 2026-09-29 · Check each failure-model promise against every mode of each command it covers, batch modes included, and name the exceptions. · 2026-09-29-multiphy-runs-followups
