@@ -24,3 +24,11 @@ Rules learned from executed plans, one per line as `- YYYY-MM-DD · <rule> · <p
 - 2026-09-29 · For a test that asserts one refusal, list every earlier check on the path from its entry point and make the fixture pass each. · 2026-09-29-multiphy-runs-followups
 - 2026-09-29 · To test an ordering or locking guarantee, observe state at the guarded call (a spy on the lock or writer), never only after it returns. · 2026-09-29-multiphy-runs-followups
 - 2026-09-29 · Check each failure-model promise against every mode of each command it covers, batch modes included, and name the exceptions. · 2026-09-29-multiphy-runs-followups
+- 2026-09-30 · Trace every cited loader, query or code path from the real entry point and confirm it is live, not a disabled block or docstring. · 2026-09-29-nfc-batch359-encoding
+- 2026-09-30 · Turn an instruction addressed to agents (CLAUDE.md, skills) into agent steps, never into product code that writes that artifact. · 2026-09-29-nfc-batch359-encoding
+- 2026-09-30 · For data concatenated across files or segments, state who owns each state or event touching a boundary, including runs clipped at an end. · 2026-09-29-nfc-batch359-encoding
+- 2026-09-30 · Make a pre-check read the same subset (mask, split, exclusions) as the step it guards, and test data that varies only outside it. · 2026-09-29-nfc-batch359-encoding
+- 2026-09-30 · When a new flag only means something with another, make it imply that flag and test the direct call without the token. · 2026-09-29-nfc-batch359-encoding
+- 2026-09-30 · When a fixture literal encodes a positional format, count the target field's index from the format's spec and state it beside the literal. · 2026-09-30-codex-review-mcp-leak
+- 2026-09-30 · For each guard the failure model names, list a test that fails when only that guard is removed. · 2026-09-30-codex-review-mcp-leak
+- 2026-09-30 · When isolating a child process, list the inherited env vars that would redirect it elsewhere and clear them. · 2026-09-30-codex-review-mcp-leak
