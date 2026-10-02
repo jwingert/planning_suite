@@ -175,7 +175,7 @@ After the user resolves a stop: re-run step 2 and launch with `done` filled in; 
 runs again from its recorded base and its report.
 - **Overrule** a finding: append `- <title> (<severity>, <file>:<line>) · reason: overruled by
   user` to `RUN_DIR/reviews/task-N-declined.md` and `RUN_DIR/reviews/final-declined.md`, then
-  `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "overruled by user"`.
+  `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --ruled --note "overruled by user"`.
 - **Plan edited:** `python3 SKILL/scripts/prepare_run.py PLAN --repo REPO --carry-over --json`
   moves the old run folder to `plan_runs/<plan-stem>.<old sha8>/` and starts a new run from the
   old base. `carried over:` lists the done tasks that stay done (brief, commit and dependencies
@@ -190,7 +190,7 @@ Questions come back with `task` (`null`: final review), `from`, `title`, `task_t
 - `user`: PushNotification when available, then AskUserQuestion, the recommended option first.
 Record each ruling in `RUN_DIR/reviews/task-N-declined.md` and `final-declined.md` as
 `- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>`. A `question`
-task that stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --note "ruled: <ruling>"`,
+task that stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --ruled --note "ruled: <ruling>"`,
 then step 2 and launch; a failed or blocked task keeps its state (Stop rules). Code needed → edit
 the plan with plan_artifact, then **Plan edited**. Rule `task: null` questions before step 7.
 

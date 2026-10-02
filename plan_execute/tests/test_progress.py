@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from conftest import SCRIPTS, git, run
+from conftest import SCRIPTS, SKILL, git, run
 import progress
 
 
@@ -88,19 +88,18 @@ def test_explicit_verdict_overrides_review_file(run_dir, tmp_path):
 def test_bad_review_file_still_records_the_event_then_exits_1(run_dir, tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("not json")
-    res = add(run_dir, "--task", "1", "--state", "done", "--commit", "abc1234",
+    res = add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", "abc1234",
               "--findings-json", bad, "--note", "open: 1 medium")
     assert res.returncode == 1
     assert "recorded without findings" in res.stderr
     res = add(run_dir, "--task", "2", "--state", "done", "--findings-json", tmp_path / "missing.json")
     assert res.returncode == 1
     ev = lines(run_dir)
-    assert [(e["task"], e["state"]) for e in ev] == [(1, "done"), (2, "done")]
+    assert [(e["task"], e["state"]) for e in ev] == [(1, "done")]
     assert "findings" not in ev[0] and ev[0]["commit"] == "abc1234"
     assert ev[0]["note"] == "open: 1 medium"
     assert "not valid JSON" in ev[0]["review_error"]
-    assert "review file not found" in ev[1]["review_error"]
-    assert run("progress.py", run_dir, "done").stdout.strip() == "1 2"
+    assert run("progress.py", run_dir, "done").stdout.strip() == "1"
 
 
 def test_base_from_records_head_then_keeps_the_earliest_base(run_dir, repo):
@@ -151,7 +150,7 @@ def test_latest_event_wins_and_keys_carry_forward(run_dir, tmp_path):
     add(run_dir, "--run", "--state", "run_started")
     add(run_dir, "--task", "1", "--state", "running")
     add(run_dir, "--task", "1", "--state", "review", "--commit", "abc1234", "--findings-json", rv)
-    add(run_dir, "--task", "1", "--state", "done", "--round", "1", "--note", "open: 1 medium")
+    add(run_dir, "--task", "1", "--state", "done", "--ruled", "--round", "1", "--note", "open: 1 medium")
     add(run_dir, "--task", "2", "--state", "failed", "--note", "high left")
     add(run_dir, "--task", "3", "--state", "running")
     s = progress.summarize(run_dir)
@@ -173,7 +172,7 @@ def test_unknown_keys_and_bad_lines_are_ignored(run_dir):
 
 
 def test_show_lists_every_task_with_latest_state(run_dir):
-    add(run_dir, "--task", "1", "--state", "done", "--commit", "abc1234")
+    add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", "abc1234")
     add(run_dir, "--task", "2", "--state", "fixing", "--round", "2")
     res = run("progress.py", run_dir, "show")
     assert res.returncode == 0
@@ -187,7 +186,7 @@ def test_show_lists_every_task_with_latest_state(run_dir):
 
 def test_done_prints_done_numbers(run_dir):
     for n, st in ((1, "done"), (2, "failed"), (3, "done")):
-        add(run_dir, "--task", str(n), "--state", st)
+        add(run_dir, "--task", str(n), "--state", st, *(("--ruled",) if st == "done" else ()))
     res = run("progress.py", run_dir, "done")
     assert res.returncode == 0
     assert res.stdout.strip() == "1 3"
@@ -200,7 +199,7 @@ def test_done_empty_when_nothing_done(run_dir):
 
 def test_summary_json(run_dir):
     add(run_dir, "--run", "--state", "run_started")
-    add(run_dir, "--task", "1", "--state", "done")
+    add(run_dir, "--task", "1", "--state", "done", "--ruled")
     res = run("progress.py", run_dir, "summary", "--json")
     assert res.returncode == 0
     data = json.loads(res.stdout)
@@ -211,7 +210,7 @@ def test_summary_json(run_dir):
 
 
 def test_question_state_is_recorded_and_summarized(run_dir):
-    for args in (("--task", "1", "--state", "done"),
+    for args in (("--task", "1", "--state", "done", "--ruled"),
                  ("--task", "2", "--state", "question", "--note", "1 question · approve"),
                  ("--run", "--state", "run_stopped")):
         res = add(run_dir, *args)
@@ -240,3 +239,48 @@ def test_concurrent_appends_stay_whole_lines(run_dir, tmp_path):
     ev = lines(run_dir)
     assert len(ev) == 240
     assert all(e["state"] == "running" for e in ev)
+
+
+def test_done_needs_a_review_or_a_ruling(run_dir, tmp_path):
+    res = add(run_dir, "--task", "1", "--state", "done")
+    assert res.returncode == 1
+    assert "done needs --findings-json REVIEW.json or --ruled" in res.stderr
+    assert not (run_dir / "progress.jsonl").exists()
+    res = add(run_dir, "--task", "1", "--state", "done", "--findings-json", tmp_path / "missing.json")
+    assert res.returncode == 1
+    assert "(done not recorded)" in res.stderr
+    assert not (run_dir / "progress.jsonl").exists()
+    res = add(run_dir, "--task", "1", "--state", "done", "--ruled")
+    assert res.returncode == 0, res.stderr
+    ev = lines(run_dir)
+    assert len(ev) == 1 and ev[0]["state"] == "done" and ev[0]["ruled"] is True
+
+
+def test_other_states_keep_the_review_error_event(run_dir, tmp_path):
+    res = add(run_dir, "--task", "1", "--state", "review", "--findings-json", tmp_path / "missing.json")
+    assert res.returncode == 1
+    ev = lines(run_dir)
+    assert len(ev) == 1 and ev[0]["state"] == "review"
+    assert "review file not found" in ev[0]["review_error"]
+
+
+def test_summary_and_tests_are_stored_short(run_dir, tmp_path):
+    rv = tmp_path / "review.json"
+    summary = " ".join("s%d" % i for i in range(40))
+    rv.write_text(json.dumps({"verdict": "approve", "summary": summary, "findings": []}))
+    tests = " ".join("t%d" % i for i in range(20))
+    res = add(run_dir, "--task", "1", "--state", "done", "--findings-json", rv, "--tests", tests)
+    assert res.returncode == 0, res.stderr
+    e = lines(run_dir)[0]
+    assert e["summary"] == " ".join("s%d" % i for i in range(25)) + " …"
+    assert e["tests"] == " ".join("t%d" % i for i in range(12)) + " …"
+    data = json.loads(run("progress.py", run_dir, "summary", "--json").stdout)
+    row = data["tasks"][0]
+    assert row["summary"] == e["summary"] and row["tests"] == e["tests"]
+    assert data["tasks"][1]["summary"] is None and data["tasks"][1]["tests"] is None
+
+
+def test_skill_ruling_commands_pass_ruled():
+    body = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert 'add --task N --state done --ruled --note "overruled by user"' in body
+    assert '--state done --ruled --note "ruled: <ruling>"' in body

@@ -279,7 +279,7 @@ def test_carry_over_keeps_unchanged_done_tasks(repo, plan):
     c1 = git(repo, "rev-parse", "--short", "HEAD")
     (run_dir / "reports" / "task-1.md").write_text("# Task 1 · Conversion helpers\n")
     (run_dir / "reviews" / "task-1-r1.json").write_text("{}\n")
-    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", c1, "--note", "approve")
+    progress_add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", c1, "--note", "approve")
     b2 = git(repo, "rev-parse", "HEAD")
     progress_add(run_dir, "--task", "2", "--state", "running", "--base-from", repo)
     git(repo, "commit", "-q", "--allow-empty", "-m", "task 2, part")
@@ -313,13 +313,32 @@ def test_carry_over_keeps_unchanged_done_tasks(repo, plan):
 
 
 @needs_node
+def test_carry_over_keeps_summary_and_tests(repo, plan, tmp_path):
+    assert prep(plan, repo).returncode == 0
+    run_dir = run_dir_of(repo)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "task 1")
+    c1 = git(repo, "rev-parse", "--short", "HEAD")
+    rv = tmp_path / "review.json"
+    rv.write_text(json.dumps({"verdict": "approve", "summary": "looks right", "findings": []}))
+    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", c1, "--findings-json", rv,
+                 "--tests", "14 passed in 0.52s")
+    plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
+    res = prep(plan, repo, "--carry-over")
+    assert res.returncode == 0, res.stderr
+    assert "carried over: 1" in res.stdout
+    done = [e for e in events(run_dir) if e["task"] == 1 and e["state"] == "done"]
+    assert len(done) == 1
+    assert done[0]["summary"] == "looks right" and done[0]["tests"] == "14 passed in 0.52s"
+
+
+@needs_node
 def test_carry_over_reruns_a_changed_task_and_its_dependents(repo, plan):
     assert prep(plan, repo).returncode == 0
     run_dir = run_dir_of(repo)
     git(repo, "commit", "-q", "--allow-empty", "-m", "tasks 1 and 2")
     sha = git(repo, "rev-parse", "--short", "HEAD")
-    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", sha)
-    progress_add(run_dir, "--task", "2", "--state", "done", "--commit", sha)
+    progress_add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", sha)
+    progress_add(run_dir, "--task", "2", "--state", "done", "--ruled", "--commit", sha)
     plan.write_text(plan.read_text().replace("`to_f(c)` returns", "`to_f(c)` must return"))
     res = prep(plan, repo, "--carry-over")
     assert res.returncode == 0, res.stderr
@@ -331,7 +350,7 @@ def test_carry_over_reruns_a_changed_task_and_its_dependents(repo, plan):
 def test_carry_over_skips_a_done_task_whose_commit_left_the_branch(repo, plan):
     assert prep(plan, repo).returncode == 0
     run_dir = run_dir_of(repo)
-    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", "0123abc")
+    progress_add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", "0123abc")
     plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
     res = prep(plan, repo, "--carry-over")
     assert res.returncode == 0, res.stderr
@@ -358,7 +377,7 @@ def test_rerun_keeps_run_and_reports_done_tasks(repo, plan):
     assert prep(plan, repo).returncode == 0
     run_dir = repo / ".git" / "plan_runs" / "2026-09-24-temp-units"
     before = (run_dir / "run.json").read_text()
-    add = run("progress.py", run_dir, "add", "--task", "1", "--state", "done", "--commit", "abc1234")
+    add = run("progress.py", run_dir, "add", "--task", "1", "--state", "done", "--ruled", "--commit", "abc1234")
     assert add.returncode == 0, add.stderr
     git(repo, "commit", "-q", "--allow-empty", "-m", "task 1")
     res = prep(plan, repo)
@@ -606,7 +625,7 @@ def test_carry_over_reruns_a_question_task_from_its_base(repo, plan):
     progress_add(run_dir, "--task", "1", "--state", "running", "--base-from", repo)
     git(repo, "commit", "-q", "--allow-empty", "-m", "task 1")
     c1 = git(repo, "rev-parse", "--short", "HEAD")
-    progress_add(run_dir, "--task", "1", "--state", "done", "--commit", c1)
+    progress_add(run_dir, "--task", "1", "--state", "done", "--ruled", "--commit", c1)
     b2 = git(repo, "rev-parse", "HEAD")
     progress_add(run_dir, "--task", "2", "--state", "running", "--base-from", repo)
     git(repo, "commit", "-q", "--allow-empty", "-m", "task 2, part")

@@ -317,6 +317,7 @@ def carry_over(prev_dir: Path, run_dir: Path, run: dict, repo: Path) -> list:
             progress.append_event(run_dir, {
                 "task": n, "state": "done", "commit": commit, "verdict": row.get("verdict"),
                 "findings": row.get("findings"), "round": row.get("round"),
+                "summary": row.get("summary"), "tests": row.get("tests"),
                 "note": "carried over" + (" · " + row["note"] if row.get("note") else "")})
             carried.append(n)
             continue

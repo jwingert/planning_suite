@@ -144,4 +144,4 @@ python3 SKILL/scripts/progress.py RUN_DIR add --task N --state review --findings
   also the **Base:** line of `RUN_DIR/reports/task-N.md`.
 - A `review` event takes a finished task out of `done`. For a task that is already done, record
   nothing, or record its end state again afterwards
-  (`… add --task N --state done --note '<note>'`).
+  (`… add --task N --state done --findings-json <that file> --note '<note>'`).

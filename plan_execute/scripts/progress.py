@@ -3,7 +3,7 @@
 
   progress.py RUN_DIR add --task N|--run --state S [--commit SHA] [--verdict V]
                           [--findings-json REVIEW.json] [--round K] [--note TEXT]
-                          [--base-from REPO]
+                          [--base-from REPO] [--ruled] [--tests TEXT]
   progress.py RUN_DIR show              one row per task, latest state
   progress.py RUN_DIR done              done task numbers, space-separated
   progress.py RUN_DIR summary --json    run state + per-task latest state as JSON
@@ -12,7 +12,8 @@ One JSON object per line, appended, never rewritten. The latest event per task s
 state; keys an event leaves out keep their earlier value. Unknown keys are ignored.
 
 `add` with an unreadable --findings-json still appends the event (without counts, with a
-`review_error` key) and then exits 1. `--base-from REPO` stores the task's base: the
+`review_error` key) and then exits 1, except `--state done` without `--ruled`: that needs a
+readable --findings-json, else it writes nothing and exits 1. `--base-from REPO` stores the task's base: the
 earliest base recorded for the task while it is still an ancestor of HEAD, else HEAD of
 REPO; the printed line ends `base <sha>`.
 """
@@ -28,6 +29,8 @@ RUN_STATES = ("run_started", "final_review", "run_done", "run_stopped")
 SEVERITIES = ("critical", "high", "medium", "low")
 VERDICTS = ("approve", "needs-attention")
 NOTE_WORDS = 12
+SUMMARY_WORDS = 25
+TESTS_WORDS = 12
 PROGRESS_FILE = "progress.jsonl"
 
 
@@ -43,11 +46,15 @@ def progress_path(run_dir) -> Path:
     return Path(run_dir) / PROGRESS_FILE
 
 
-def short_note(note: str) -> str:
-    words = " ".join(str(note).split()).split(" ")
-    if len(words) <= NOTE_WORDS:
+def short_text(text: str, n: int) -> str:
+    words = " ".join(str(text).split()).split(" ")
+    if len(words) <= n:
         return " ".join(words)
-    return " ".join(words[:NOTE_WORDS]) + " …"
+    return " ".join(words[:n]) + " …"
+
+
+def short_note(note: str) -> str:
+    return short_text(note, NOTE_WORDS)
 
 
 def review_counts(review: dict) -> dict:
@@ -172,7 +179,8 @@ def summarize(run_dir) -> dict:
         if not isinstance(task, int) or ev["state"] not in TASK_STATES:
             continue
         cur = tasks.setdefault(task, {"state": None, "commit": None, "verdict": None,
-                                      "findings": None, "round": None, "note": None, "t": None})
+                                      "findings": None, "round": None, "note": None, "t": None,
+                                      "summary": None, "tests": None})
         for k in cur:
             if k in ev and ev[k] is not None:
                 cur[k] = ev[k]
@@ -183,7 +191,8 @@ def summarize(run_dir) -> dict:
     rows = []
     for n in order:
         cur = dict(tasks.get(n) or {"state": "queued", "commit": None, "verdict": None,
-                                     "findings": None, "round": None, "note": None, "t": None})
+                                     "findings": None, "round": None, "note": None, "t": None,
+                                     "summary": None, "tests": None})
         cur["n"] = n
         cur["title"] = titles.get(n, "")
         rows.append(cur)
@@ -248,6 +257,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--note", help="at most %d words" % NOTE_WORDS)
     add.add_argument("--base-from", metavar="REPO",
                      help="store the task's base (earliest recorded, else HEAD of REPO) and print it")
+    add.add_argument("--ruled", action="store_true", help="done without a new review: a ruling or an overrule")
+    add.add_argument("--tests", help="the test result line")
     sub.add_parser("show", help="table of tasks, latest state")
     sub.add_parser("done", help="done task numbers")
     summ = sub.add_parser("summary", help="run summary")
@@ -259,6 +270,13 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.cmd == "add":
+            if args.state == "done" and not args.ruled:
+                if not args.findings_json:
+                    raise ProgressError("done needs --findings-json REVIEW.json or --ruled")
+                try:
+                    read_review(args.findings_json)
+                except ProgressError as exc:
+                    raise ProgressError("%s (done not recorded)" % exc)
             ev = {"task": None if args.run else args.task, "state": args.state}
             if args.commit:
                 ev["commit"] = args.commit.strip()[:12]
@@ -273,6 +291,12 @@ def main(argv=None) -> int:
                     ev["findings"] = review_counts(review)
                     if review.get("verdict") in VERDICTS:
                         ev["verdict"] = review["verdict"]
+                    if isinstance(review.get("summary"), str) and review["summary"].strip():
+                        ev["summary"] = short_text(review["summary"], SUMMARY_WORDS)
+            if args.ruled:
+                ev["ruled"] = True
+            if args.tests:
+                ev["tests"] = short_text(args.tests, TESTS_WORDS)
             if args.base_from:
                 if args.run:
                     raise ProgressError("--base-from needs --task")
