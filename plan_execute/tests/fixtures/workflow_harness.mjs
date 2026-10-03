@@ -5,7 +5,8 @@
 // SCENARIO: {"args": {...}, "responses": {"<agent label>": <object> | null | [<per call>...]}}
 // Labels without a response get a default: implement → DONE, review → approve (with
 // codex_ok: true for the Codex relay, recorded: true), fix → one commit, record → ok,
-// suite → exit 0 with "2 passed"; implement and fix return questions: [].
+// suite → exit 0 with "2 passed", Page · refresh → rendered and published; implement and fix
+// return questions: [].
 import fs from "node:fs";
 
 const [scriptPath, scenarioPath] = process.argv.slice(2);
@@ -26,6 +27,7 @@ const SHA_C = "c".repeat(40);
 const APPROVE = {codex_ok: true, verdict: "approve", counts: {critical: 0, high: 0, medium: 0, low: 0}, path: "x.json", recorded: true};
 
 function defaults(label) {
+  if (label === "Page · refresh") return {rendered: true, published: true, attempted: true, error: ""};
   if (/implement$/.test(label)) {
     return {status: "DONE", base: SHA_A, head: SHA_B, commits: ["bbbbbbb feat: task"], tests: "2 passed",
             deviations: [], concerns: [], questions: []};

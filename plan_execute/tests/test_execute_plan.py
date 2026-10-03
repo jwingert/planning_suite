@@ -828,3 +828,90 @@ def test_summary_reaches_the_log(tmp_path):
     out = simulate(tmp_path, responses={"Task 1 · review 1": dict(review("approve"), summary="Ship it.")})
     line = next(m for m in out["logs"] if m.startswith("Task 1 done"))
     assert line.endswith("· Ship it.")
+
+
+PAGE_CMD = "python3 /s/render_plan.py /r/docs/plans/p.md"
+PAGE_FILE = "/r/docs/plans/p.html"
+PAGE_URL = "https://claude.ai/artifact/abc"
+
+
+def page(**over):
+    p = {"cmd": PAGE_CMD, "file": PAGE_FILE, "url": PAGE_URL, "publish": False}
+    p.update(over)
+    return p
+
+
+def refreshes(out):
+    return [c for c in out["calls"] if c["label"] == "Page · refresh"]
+
+
+def test_no_page_arg_no_refresh(tmp_path):
+    out = simulate(tmp_path)
+    assert out["error"] is None
+    assert refreshes(out) == []
+
+
+def test_refreshes_follow_steps(tmp_path):
+    out = simulate(tmp_path, run_args(page=page()))
+    assert out["error"] is None
+    names = labels(out)
+    rec = names.index("Task 1 · record")
+    assert "Page · refresh" in names[rec + 1:]
+    calls = refreshes(out)
+    assert calls
+    for c in calls:
+        assert PAGE_CMD in c["prompt"] and "Do not publish." in c["prompt"]
+        assert c["effort"] == "low"
+        assert c["schema"] == ["rendered", "published", "attempted", "error"]
+
+
+def test_publish_prompt_reads_then_publishes(tmp_path):
+    out = simulate(tmp_path, run_args(page=page(publish=True)))
+    assert out["error"] is None
+    p = refreshes(out)[0]["prompt"]
+    assert "`read`" in p and PAGE_URL in p and PAGE_FILE in p
+    assert p.index("`read`") < p.index("publish `file_path`")
+    assert "Do not publish." not in p
+
+
+def test_refused_publish_turns_publishing_off(tmp_path):
+    out = simulate(tmp_path, run_args(page=page(publish=True)), responses={"Page · refresh": [
+        {"rendered": True, "published": False, "attempted": True, "error": "denied"},
+        {"rendered": True, "published": True, "attempted": True, "error": ""}]})
+    assert out["error"] is None
+    calls = refreshes(out)
+    assert len(calls) > 1
+    assert "Do not publish." not in calls[0]["prompt"]
+    assert all("Do not publish." in c["prompt"] for c in calls[1:])
+    assert [m for m in out["logs"] if m.startswith("Page · publishing off")] == [
+        "Page · publishing off: denied"]
+
+
+def test_run_awaits_the_last_refresh(tmp_path):
+    out = simulate(tmp_path, run_args(page=page()))
+    assert out["error"] is None
+    names = labels(out)
+    assert names[-1] == "Page · refresh"
+    assert names.index("Run · record") < len(names) - 1
+    stopped = simulate(tmp_path, run_args(page=page()), responses={"Task 1 · implement": None})
+    assert labels(stopped)[-1] == "Page · refresh"
+
+
+@pytest.mark.parametrize("bad", [{"cmd": "x", "publish": True},
+                                 {"cmd": "x", "file": "f", "publish": "false"}])
+def test_page_args_are_checked(tmp_path, bad):
+    out = simulate(tmp_path, run_args(page=bad))
+    assert "args.page needs" in out["error"]
+    assert out["calls"] == []
+
+
+def test_failed_render_skips_publish_keeps_it_on(tmp_path):
+    out = simulate(tmp_path, run_args(page=page(publish=True)), responses={"Page · refresh": [
+        {"rendered": False, "published": False, "attempted": False, "error": "x"},
+        {"rendered": True, "published": True, "attempted": True, "error": ""}]})
+    assert out["error"] is None
+    assert "Page · refresh: render failed (x)" in out["logs"]
+    calls = refreshes(out)
+    assert len(calls) > 1
+    assert "Do not publish." not in calls[1]["prompt"] and PAGE_URL in calls[1]["prompt"]
+    assert not any(m.startswith("Page · publishing off") for m in out["logs"])

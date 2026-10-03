@@ -15,6 +15,9 @@ export const meta = {
 // whole-branch review). A review effort goes to the Claude reviewer and to Codex (`--effort`; Codex's
 // top tier is 'xhigh', so 'max' becomes 'xhigh'); the Codex relay agent itself stays at 'low'.
 // run.json's `attempt` (1 + the run's stops so far) keeps review files of earlier attempts.
+// Optional: page = {cmd, file, url, publish}: cmd = the render command, file = the page it writes,
+// url = the plan page, publish = also publish to url. With it, a low-effort agent re-renders (and
+// publishes) the page after each step; a refused publish turns publishing off for the rest of the run.
 
 const A = args || {}
 for (const k of ['skill_dir', 'run_dir', 'repo', 'branch', 'plan', 'base', 'reviewer', 'tasks', 'test_command']) {
@@ -24,6 +27,13 @@ for (const k of ['skill_dir', 'run_dir', 'repo', 'branch', 'plan', 'base', 'revi
 }
 if (!Array.isArray(A.tasks) || A.tasks.length === 0) {
   throw new Error('execute-plan: args.tasks is empty')
+}
+const filled = (s) => typeof s === 'string' && /\S/.test(s)
+if (A.page !== undefined && A.page !== null) {
+  const P = A.page
+  const ok = typeof P === 'object' && !Array.isArray(P) && filled(P.cmd) && filled(P.file) &&
+    (P.publish === undefined || typeof P.publish === 'boolean') && (P.publish !== true || filled(P.url))
+  if (!ok) throw new Error('execute-plan: args.page needs cmd, file and (to publish) url')
 }
 
 const SEV = ['critical', 'high', 'medium', 'low']
@@ -182,6 +192,17 @@ const RECORD_SCHEMA = {
   required: ['ok', 'output'],
 }
 
+const PAGE_SCHEMA = {
+  type: 'object',
+  properties: {
+    rendered: { type: 'boolean', description: 'true only when the render command exited 0' },
+    published: { type: 'boolean', description: 'true only when the publish succeeded; false when skipped' },
+    attempted: { type: 'boolean', description: 'true when a publish call was made' },
+    error: { type: 'string', description: "the first error line, or ''" },
+  },
+  required: ['rendered', 'published', 'attempted', 'error'],
+}
+
 const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{7,40}$/i.test(s.trim())
 const short = (s) => (isSha(s) ? s.trim().slice(0, 7) : null)
 const blocking = (c) => (c ? c.critical + c.high + c.medium : 0)
@@ -332,6 +353,17 @@ function suitePrompt(t) {
     'and line = the test tool\'s own summary line above it (for pytest, the `N passed …` line). Change no file.'
 }
 
+function pagePrompt(publish) {
+  const P = A.page
+  return '1. Run with the Bash tool: ' + code(P.cmd) + '; it writes ' + code(P.file) + ' and its sidecar. 2. ' +
+    (publish
+      ? 'Only when step 1 exited 0: use the Artifact tool, `read` ' + code(P.url) + ', then publish `file_path` ' +
+        code(P.file) + ' with `url` ' + code(P.url) + '; no `icon`.'
+      : 'Do not publish.') +
+    ' Return rendered = the command exited 0, published = the publish succeeded (false when skipped), ' +
+    "attempted = a publish call was made, error = the first error line or ''. Change no other file."
+}
+
 function recordPrompt(cmds) {
   return lines([
     'Run exactly these commands with the Bash tool, in order, and nothing else:',
@@ -343,11 +375,32 @@ function recordPrompt(cmds) {
 
 // ------------------------------------------------------------------ steps
 
+// The page refresh chain: one refresh at a time, and at most one waiting; a waiting refresh
+// renders whatever the run has recorded by the time it starts.
+let PHASE = 'Tasks'
+let PUBLISH = !!(A.page && A.page.publish)
+let pageChain = Promise.resolve()
+let pageQueued = false
+function refresh() {
+  if (!A.page || pageQueued) return
+  pageQueued = true
+  pageChain = pageChain.then(async () => {
+    pageQueued = false
+    const r = await agent(pagePrompt(PUBLISH), { label: 'Page · refresh', phase: PHASE, schema: PAGE_SCHEMA, effort: 'low' })
+    if (!r || r.rendered !== true) log('Page · refresh: render failed (' + words(r && r.error, 12) + ')')
+    if (r && PUBLISH && r.attempted === true && r.published !== true) {
+      PUBLISH = false
+      log('Page · publishing off: ' + words(r.error, 12))
+    }
+  }).catch((e) => log('Page · refresh failed: ' + words(String(e), 12)))
+}
+
 async function record(cmds, label, ph) {
   const opts = { label, phase: ph, schema: RECORD_SCHEMA, effort: 'low' }
   let r = await agent(recordPrompt(cmds), opts)
   if (!r) r = await agent(recordPrompt(cmds), { ...opts, label: label + ' (retry)' })
   if (!r || !r.ok) log(label + ': progress not recorded (' + (r ? words(r.output, 20) : 'no result') + ')')
+  refresh()
   return r
 }
 
@@ -390,6 +443,7 @@ async function runReview(scope, k, base, head, ph, label) {
   if (CODEX_FIRST) {
     const cx = await agent(codexPrompt(scope, k, base, head), { label, phase: ph, schema: CODEX_SCHEMA, effort: 'low' })
     if (cx && cx.codex_ok === true && validReview(cx)) {
+      refresh()
       return { verdict: cx.verdict, counts: cx.counts, path: out, reviewer: 'codex', summary: words(cx.summary, 25) }
     }
     log(label + ': Codex gave no review; the Claude reviewer takes over')
@@ -398,6 +452,7 @@ async function runReview(scope, k, base, head, ph, label) {
   const opts = withEffort({ label: name, phase: ph, schema: REVIEW_SCHEMA }, reviewBits(scope, k, base, head).effort)
   let rv = await agent(claudePrompt(scope, k, base, head), opts)
   if (!validReview(rv)) rv = await agent(claudePrompt(scope, k, base, head), { ...opts, label: name + ' (retry)' })
+  refresh()
   return validReview(rv)
     ? { verdict: rv.verdict, counts: rv.counts, path: out, reviewer: 'claude', summary: words(rv.summary, 25) }
     : null
@@ -430,6 +485,7 @@ for (const t of A.tasks) {
   if (late.length) log('Task ' + t.n + ' depends on Task ' + late.join(', Task ') + ', which is not done')
 
   const impl = await agent(implementPrompt(t), withEffort({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }, EXEC_EFFORT))
+  refresh()
   const qs = []
   qs.push(...asked(impl && impl.questions, 'implementer', t.n))
   if (!impl || impl.status === 'BLOCKED') {
@@ -458,6 +514,7 @@ for (const t of A.tasks) {
     const fx = await agent(fixPrompt({ kind: 'task', task: t }, round, rv.path, base), withEffort({
       label: 'Task ' + t.n + ' · fix ' + round, phase: 'Tasks', schema: FIX_SCHEMA,
     }, EXEC_EFFORT))
+    refresh()
     if (!fx) {
       // The fixer may have committed before it failed: nothing after the last review is trusted.
       failNote = 'fixer gave no result in round ' + round
@@ -485,6 +542,7 @@ for (const t of A.tasks) {
   let suiteLine = null
   if (round > 0 && failNote === null && outcome(rv).state === 'done') {
     const st = await agent(suitePrompt(t), { label: 'Task ' + t.n + ' · suite', phase: 'Tasks', schema: SUITE_SCHEMA, effort: 'low' })
+    refresh()
     suiteLine = st && typeof st.line === 'string' && st.line.trim() ? st.line.trim() : null
     if (!st || st.exit !== 0) failNote = 'suite failed after fix rounds: ' + words(st ? st.line : '', 8)
   }
@@ -523,12 +581,14 @@ for (const t of A.tasks) {
 }
 
 if (stoppedAt !== null) {
+  await pageChain
   return { tasks: results, final: null, stopped_at: stoppedAt, questions }
 }
 
 // ------------------------------------------------------------------ final review
 
 phase('Final review')
+PHASE = 'Final review'
 const FINAL = { kind: 'final' }
 let head = lastHead || A.base
 let finalRv = await runReview(FINAL, 1, A.base, head, 'Final review', 'Final review 1')
@@ -537,6 +597,7 @@ let stale = null
 if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts) > 0) {
   finalRounds = 1
   const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
+  refresh()
   if (fx) {
     const fq = asked(fx.questions, 'fixer', null)
     planDefects(fx, fq, null)
@@ -559,4 +620,5 @@ log(finalNote)
 
 const final = finalRv ? { verdict: finalRv.verdict, counts: finalRv.counts, rounds: finalRounds } : null
 if (final && stale) final.note = stale
+await pageChain
 return { tasks: results, final, stopped_at: null, questions }
