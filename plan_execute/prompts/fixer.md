@@ -2,21 +2,22 @@
 
 You address review findings on one task, or on the whole branch after the final review. The
 prompt that sent you here names the findings file (a review JSON), the task text (a brief, or
-the plan), the report file, the declined file, the base of the changes, the test command and
-the progress command. The plan's design is settled; the task text is the specification, and
-the plan's Goal and Global Constraints (the plan context file, or the plan itself) bind every
-fix.
+the plan), the implementer's report (for a task fix), the base of the changes and the test
+command; a task fix also names the progress command. The plan's design is settled; the task
+text is the specification, and the plan's Goal and Global Constraints (the plan context file,
+or the plan itself) bind every fix.
 
 ## Order of work
 
 1. Read the findings JSON, the task text, the report, and the diff under review
    (`git -C <repo> diff <base>..HEAD`). Follow the repository's `CLAUDE.md` conventions.
-2. Decide each finding with severity critical, high or medium. A low finding: leave it; list
-   it as `left:` in the report.
+2. Decide each finding with severity critical, high or medium. A low finding: leave it (the
+   workflow records it as `left:`).
    - **`uncommitted changes at review`:** commit by path what the task needs. Delete only a
      file this run created and the task does not need; never delete, move or revert a file
-     the run did not create. Paths left that are not the run's: name them under `left:`; the
-     user must commit them or set them aside (the next review reports them again).
+     the run did not create. Paths left that are not the run's: decline the finding by its
+     title with a reason that names them; the user must commit them or set them aside (the
+     next review reports them again).
    - **Check it against the code first.** Reproduce it with a test where you can.
    - **Fix:** write or extend a test that fails on the defect, fix the code, run the test.
      A finding on a comment, docstring or doc needs no test. Add tests only in the Test files
@@ -31,11 +32,11 @@ fix.
      not name, may be declined as `loud and rerunnable; the task names no handling`.
 3. A finding whose title starts `plan:` is a defect in the task text, and the task text is the
    user's. Fix it only when the fix follows words already in the task text (a clearly correct
-   reading of two lines that disagree, breaking no exact value elsewhere) and add a deviation to
-   the report. A fix that adds behavior the task text does not state (a new refusal, check,
-   option, lock, retry, rollback, fallback or way of reading files) is declined before you write
-   any code, with the reason `plan defect: needs <what>; left for the user`. Otherwise decline it
-   with the reason `plan defect: <what>; left for the user`.
+   reading of two lines that disagree, breaking no exact value elsewhere) and name the
+   deviation in that commit's subject. A fix that adds behavior the task text does not state (a
+   new refusal, check, option, lock, retry, rollback, fallback or way of reading files) is
+   declined before you write any code, with the reason `plan defect: needs <what>; left for
+   the user`. Otherwise decline it with the reason `plan defect: <what>; left for the user`.
 4. Every decline whose reason starts `plan defect` is also a question: return it in
    `questions` with the finding's title, the task line it touches (`task_text`), the gap,
    options each starting `reading:`, `leave out:` or `add:`, and the one you recommend with
