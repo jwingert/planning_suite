@@ -130,10 +130,14 @@ def overruled_titles(path: Path, titles) -> set:
     """The titles that have a `· reason: overruled by user` line in the declined file."""
     if not path.is_file():
         return set()
-    lines = [ln.rstrip() for ln in path.read_text(encoding="utf-8").splitlines()]
-    tail = "· reason: " + OVERRULED
-    return {t for t in titles
-            if any(ln.startswith("- %s (" % t) and ln.endswith(tail) for ln in lines)}
+    tail = " · reason: " + OVERRULED
+    found = set()
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        ln = ln.rstrip()
+        if ln.startswith("- ") and ln.endswith(tail):
+            # The (severity, loc) group is always last; a title may itself hold " (".
+            found.add(ln[2:-len(tail)].rpartition(" (")[0])
+    return {t for t in titles if t in found}
 
 
 def overrule(run_dir: Path, n: int, titles: list) -> int:

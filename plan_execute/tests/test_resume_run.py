@@ -50,11 +50,13 @@ def test_overrule_records_both_files_then_done(tmp_path):
 
 def test_overrule_leaves_a_task_with_another_high(tmp_path):
     d = run_dir_with(tmp_path)
-    write_review(d, "task-1-r1.json", [finding("H1", "high", "a.py", 1), finding("H2", "high", "b.py", 2)])
-    res = resume(d, "overrule", "--task", 1, "--title", "H1")
+    # The overruled title extends the open one, so a prefix match would count both.
+    write_review(d, "task-1-r1.json", [finding("H", "high", "a.py", 1),
+                                       finding("H (retry path)", "high", "a.py", 9)])
+    res = resume(d, "overrule", "--task", 1, "--title", "H (retry path)")
     assert res.returncode == 0, res.stderr
     assert not [e for e in events(d) if e["state"] == "done"]
-    assert "H2" in res.stdout and "Task 1 runs again" in res.stdout
+    assert "Task 1 runs again · open: H" in res.stdout
 
 
 def test_overrule_refuses_an_unknown_title(tmp_path):
