@@ -143,9 +143,9 @@ DIRTY_ADVICE = ("commit by path what the task needs; never delete a file this ru
 GIT_STATUS_TIMEOUT = 15       # seconds; with --timeout 480 the script stays under 600 s
 SANDBOX_RULE = ("Your sandbox is read-only: a test that fails only because it cannot write "
                 "(caches, capture temp files) is not a finding.")
-TEST_RULE = ("Do not run the test command: the implementer and the fixer run it every round, "
-             "and your sandbox cannot write its temp or cache files. Judge tests by reading; a "
-             "small read-only probe that confirms a suspected bug is fine.")
+TEST_RULE = ("Do not run the test command: the implementer runs it, the workflow runs it once "
+             "after fix rounds, and your sandbox cannot write its temp or cache files. Judge "
+             "tests by reading; a small read-only probe that confirms a suspected bug is fine.")
 DECLINED_HEAD = ("Findings the implementer declined, with reasons. Raise one again only if its "
                  "reason is wrong, and say why:")
 CONTEXT_HEAD = ("Plan context. Its Goal and Global Constraints bind every task; a failure they "

@@ -336,9 +336,11 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
 ### scripts/resume_run.py
 `python3 resume_run.py RUN_DIR overrule|rule|args|launched …`
 - `args [--settings JSON]` prints the Workflow args (stores the settings in run.json `settings`);
-  `launched --run-id ID --script PATH` records the launch; `overrule` and `rule` append the
-  declined lines and record `done --ruled` when nothing critical or high stays open. Every
-  refusal exits 1 and writes nothing. When to run each: SKILL.md (step 4, Stop rules, Rulings).
+  `launched --run-id ID --script PATH` records the launch; `overrule` appends the declined lines
+  and records `done --ruled` when nothing critical or high stays open; `rule` appends the ruling
+  line for a `### Question:` of the report and, with `--stands`, records a `question` task
+  `done --ruled`. Every refusal exits 1 and writes nothing. When to run each: SKILL.md (step 4,
+  Stop rules, Rulings).
 
 ### scripts/codex_review.py
 `python3 codex_review.py --check` → prints `ready` or `unavailable: <why>`; exit 0 / 1.

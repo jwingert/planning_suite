@@ -1976,7 +1976,7 @@ LIM_NOTE = 12
 @dataclass
 class Progress:
     """A run as its progress file records it, over the plan's tasks."""
-    tasks: Dict[int, dict]         # task n -> {state, commit, verdict, findings, round, note}, each from the latest event that set it
+    tasks: Dict[int, dict]         # task n -> {state, commit, verdict, summary, findings, tests, round, note}, each from the latest event that set it
     total: int                     # distinct task numbers in the plan
     counts: Dict[str, int]         # task state -> plan tasks whose latest event has it
     state: Optional[str]           # run state; None before any run event
@@ -2636,7 +2636,7 @@ def _sec(sid: str, title: str, body: str, actions: str = "") -> str:
 STATE_WORD = {"review": "in review"}
 RE_WHEN = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?[0-5]\d)?$")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-TASK_KEY = "state · commit · verdict · findings critical/high/medium/low · fix round · note"
+TASK_KEY = "state · commit · verdict · findings critical/high/medium/low · tests · fix round · note"
 
 
 def _when(t: str, tz: Optional[datetime.tzinfo] = None) -> str:
