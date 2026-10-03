@@ -326,11 +326,13 @@ function fixPaths(scope) {
 // The command that writes a fix round's records (report section, question blocks, declined
 // lines) from the fixer's result. Backticks in the JSON become \u0060 so the command stays
 // one code span in the record prompt; record_fix.py decodes them back.
-function fixRecord(scope, round, reviewPath, fx) {
+// questions = the round's questions as asked() and planDefects() build them, so a plan-defect
+// decline also gets its `### Question:` block (resume_run.py rule looks for it).
+function fixRecord(scope, round, reviewPath, fx, questions) {
   const { declined, report } = fixPaths(scope)
   const data = JSON.stringify({
     head: fx.head, commits: fx.commits, fixed: fx.fixed, declined: fx.declined,
-    tests: fx.tests, questions: fx.questions,
+    tests: fx.tests, questions,
   }).replace(/`/g, '\\u0060')
   return RECORD_FIX + ' --report ' + q(report) + ' --declined ' + q(declined) + ' --review ' + q(reviewPath) +
     ' --round ' + round + ' --fix ' + q(data)
@@ -544,14 +546,15 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
-    const fr = await record([fixRecord({ kind: 'task', task: t }, round, rv.path, fx)], 'Task ' + t.n + ' · fix ' + round + ' · record', 'Tasks')
+    const fq = asked(fx.questions, 'fixer', t.n)
+    planDefects(fx, fq, t.n)
+    const fr = await record([fixRecord({ kind: 'task', task: t }, round, rv.path, fx, fq)], 'Task ' + t.n + ' · fix ' + round + ' · record', 'Tasks')
     if (!fr || !fr.ok) {
       failNote = 'fix round ' + round + ' records not written'
       break
     }
     fixTests = fx.tests
-    addNew(qs, asked(fx.questions, 'fixer', t.n))
-    planDefects(fx, qs, t.n)
+    addNew(qs, fq)
     if ((fx.commits || []).length === 0) {
       log('Task ' + t.n + ' · fix ' + round + ' made no commits; review ' + round + ' stands')
       break
@@ -628,9 +631,9 @@ if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts)
   const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
   refresh()
   if (fx) {
-    const fr = await record([fixRecord(FINAL, 1, finalRv.path, fx)], 'Final fix · record', 'Final review')
     const fq = asked(fx.questions, 'fixer', null)
     planDefects(fx, fq, null)
+    const fr = await record([fixRecord(FINAL, 1, finalRv.path, fx, fq)], 'Final fix · record', 'Final review')
     questions.push(...fq)
     if (isSha(fx.head)) head = fx.head.trim()
     if (!fr || !fr.ok) {

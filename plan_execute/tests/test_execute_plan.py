@@ -583,6 +583,8 @@ def test_fixer_plan_defect_decline_becomes_a_question(tmp_path):
                                "task_text": "", "gap": "plan defect: needs a lock; left for the user",
                                "options": [], "recommend": ""}]
     assert r["tasks"][0]["state"] == "question"
+    # the fix record carries it, so record_fix.py writes the `### Question:` block resume_run.py rule needs
+    assert '"questions":[{"task":1,"from":"fixer","title":"plan: needs a lock"' in prompt(out, "Task 1 · fix 1 · record")
 
 
 def test_fixer_question_is_not_duplicated_by_its_decline(tmp_path):
@@ -646,6 +648,7 @@ def test_final_fixer_plan_defect_decline_becomes_a_question(tmp_path):
     assert r["questions"] == [{"task": None, "from": "fixer", "title": "plan: needs a lock",
                                "task_text": "", "gap": "plan defect: needs a lock; left for the user",
                                "options": [], "recommend": ""}]
+    assert '"questions":[{"task":null,"from":"fixer","title":"plan: needs a lock"' in prompt(out, "Final fix · record")
 
 
 def test_a_run_without_questions_records_as_before(tmp_path):
