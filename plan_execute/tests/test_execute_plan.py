@@ -1,5 +1,6 @@
 """The Workflow script, run under node with stubbed agent()/phase()/log()/args."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -36,9 +37,10 @@ def run_args(**over):
 CONTEXT = RUN + "/briefs/context.md"
 
 
-def review(verdict="needs-attention", c=0, h=0, m=0, low=0, path="p.json"):
+def review(verdict="needs-attention", c=0, h=0, m=0, low=0, path="p.json", recorded=True):
     return {"codex_ok": True, "verdict": verdict,
-            "counts": {"critical": c, "high": h, "medium": m, "low": low}, "path": path}
+            "counts": {"critical": c, "high": h, "medium": m, "low": low}, "path": path,
+            "recorded": recorded}
 
 
 def rv_path(name):
@@ -178,7 +180,7 @@ def test_codex_review_prompt_and_effort(tmp_path):
     out = simulate(tmp_path)
     call = next(c for c in out["calls"] if c["label"] == "Task 1 · review 1")
     assert call["effort"] == "low"
-    assert call["schema"] == ["codex_ok", "verdict", "counts", "path"]
+    assert call["schema"] == ["codex_ok", "verdict", "counts", "path", "recorded", "summary"]
     p = call["prompt"]
     assert ("python3 '/skills/plan_execute/scripts/codex_review.py' --repo '/r' --base '%s' --out '%s/reviews/task-1-r1.json' --brief '%s/briefs/task-1.md' --context '%s' --declined '%s/reviews/task-1-declined.md' --timeout 480"
             % ("a" * 40, RUN, RUN, CONTEXT, RUN)) in p
@@ -221,7 +223,7 @@ def test_claude_reviewer_skips_codex(tmp_path):
     out = simulate(tmp_path, run_args(reviewer="claude"))
     call = next(c for c in out["calls"] if c["label"] == "Task 1 · review 1")
     assert call["effort"] is None
-    assert call["schema"] == ["verdict", "counts", "path"]
+    assert call["schema"] == ["verdict", "counts", "path", "recorded", "summary"]
     p = call["prompt"]
     assert "codex_review.py" not in p
     assert "/skills/plan_execute/prompts/reviewer.md" in p
@@ -465,17 +467,19 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
             "deviations": [], "concerns": []}
     out = simulate(tmp_path, a, responses={
         "Task 1 · implement": impl, "Task 2 · implement": impl,
-        "Task 1 · review 1": review(h=1, low=2, path=rv + "task-1-r1.json"),
+        "Task 1 · review 1": review(m=1, low=2, path=rv + "task-1-r1.json"),
         "Task 1 · fix 1": {"head": head, "commits": [], "fixed": [], "declined": [], "tests": "ok"},
-        "Task 1 · review 2": review("approve", path=rv + "task-1-r2.json"),
         "Task 2 · review 1": review("approve", path=rv + "task-2-r1.json"),
         "Final review 1": review("approve", path=rv + "final-r1.json"),
     })
     assert out["error"] is None
     cmds = [c for call in out["calls"] for c in re.findall(r"`([^`\n]+)`", call["prompt"])
             if c.startswith(sys.executable + " ")]
-    # running x2, fixing, 4 reviews x2 (codex + record), 3 records, start + wait x3 (2 implement, 1 fix)
-    assert len(cmds) == 20
+    # a fix round that commits nothing ends the loop: no review 2; the suite gate runs before the record
+    assert labels(out)[:5] == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · fix 1",
+                               "Task 1 · suite", "Task 1 · record"]
+    # running x2, fixing, 3 reviews x2 (codex + record), 3 records, start + wait x3 (2 implement, 1 suite)
+    assert len(cmds) == 18
     printed = []
     for c in cmds:
         res = subprocess.run(["bash", "-c", c], capture_output=True, text=True, env=base_env())
@@ -484,7 +488,8 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
     assert printed[0].strip().endswith("base " + head)   # the running event names the task base
     waits = [p for c, p in zip(cmds, printed) if "/run_tests.py" in c and " wait " in c]
     assert len(waits) == 3 and all(p.rstrip().endswith("suite ok\n\nrun_tests exit 0") for p in waits)
-    for name in ("task-1-r1.json", "task-1-r2.json", "task-2-r1.json", "final-r1.json"):
+    assert not os.path.exists(rv + "task-1-r2.json")
+    for name in ("task-1-r1.json", "task-2-r1.json", "final-r1.json"):
         assert json.loads(open(rv + name).read())["verdict"] == "needs-attention"
     show = subprocess.run([sys.executable, str(SKILL / "scripts" / "progress.py"), run_dir,
                            "summary", "--json"], capture_output=True, text=True)
@@ -492,7 +497,10 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
     assert summ["done"] == [1, 2]
     assert summ["run"]["state"] == "run_done"
     assert summ["tasks"][0]["round"] == 1
+    # findings come from the fake companion's review file; the relay's stubbed counts (1 medium)
+    # only steer the workflow into one fix round
     assert summ["tasks"][0]["findings"] == {"critical": 0, "high": 1, "medium": 0, "low": 2}
+    assert summ["tasks"][0]["tests"] == "2 passed"
 
 
 def test_quotes_in_paths_are_shell_safe(tmp_path):
@@ -508,13 +516,17 @@ def test_every_agent_runs_the_tests_detached_into_its_own_log(tmp_path):
     run_tests = "python3 '/skills/plan_execute/scripts/run_tests.py' '%s'" % RUN
     for label, log in (("Task 1 · implement", "task-1-a2-implement"),
                        ("Task 1 · review 1 (claude)", "task-1-a2-review-1"),
-                       ("Task 1 · fix 1", "task-1-a2-fix-1"),
+                       ("Task 1 · suite", "task-1-a2-suite"),
                        ("Final fix", "final-a2-fix-1")):
         p = prompt(out, label)
         path = "'%s/logs/%s.log'" % (RUN, log)
         assert "`%s start %s`" % (run_tests, path) in p, label
         assert "`%s wait %s`" % (run_tests, path) in p, label
         assert "`python -m pytest tests -q`" in p and "Never wait by ending your turn" in p, label
+    assert "run_tests.py" not in prompt(out, "Task 1 · fix 1")
+    assert labels(out).count("Task 1 · suite") == 1 and "Task 2 · suite" not in labels(out)
+    suites = [c["prompt"] for c in out["calls"] if c["label"].endswith("suite")]
+    assert [p.count("/logs/task-1-a2-suite.log") for p in suites] == [2]
 
 
 Q = {"title": "plan: empty input has no rule", "task_text": "parse(s) returns a unit",
@@ -583,7 +595,8 @@ def test_other_findings_are_fixed_before_the_stop(tmp_path):
                                         "Task 1 · fix 1": fix(declined=[DEFECT]),
                                         "Task 1 · review 2": review(m=1),
                                         "Task 1 · review 3": review("approve")})
-    assert labels(out)[-3:] == ["Task 1 · fix 2", "Task 1 · review 3", "Task 1 · record"]
+    assert labels(out)[-4:] == ["Task 1 · fix 2", "Task 1 · review 3", "Task 1 · suite",
+                                "Task 1 · record"]
     assert out["result"]["tasks"][0]["state"] == "question"
     assert "Task 2 · implement" not in labels(out)
 
@@ -662,12 +675,13 @@ def _baseline(t1_rounds):
                   " --commit ccccccc --note 'review 2'" % rv_path("task-1-r2.json"))]
     rows += [
         ("Task 1 · record", PG + "--task 1 --state done --commit %s --findings-json '%s' --round %d"
-         " --note 'approve'" % (head, rv_path("task-1-r%d.json" % (t1_rounds + 1)), t1_rounds)),
+         " --tests '2 passed' --note 'approve'" % (head, rv_path("task-1-r%d.json" % (t1_rounds + 1)),
+                                                   t1_rounds)),
         ("Task 2 · implement", PG + "--task 2 --state running --base-from '/r' --note 'implementing'"),
         ("Task 2 · review 1", PG + "--task 2 --state review --findings-json '%s' --round 0"
          " --commit bbbbbbb --note 'review 1'" % rv_path("task-2-r1.json")),
         ("Task 2 · record", PG + "--task 2 --state done --commit bbbbbbb --findings-json '%s'"
-         " --round 0 --note 'approve'" % rv_path("task-2-r1.json")),
+         " --round 0 --tests '2 passed' --note 'approve'" % rv_path("task-2-r1.json")),
         ("Final review 1", PG + "--run --state final_review --findings-json '%s'"
          " --note 'final review 1'" % rv_path("final-r1.json")),
         ("Run · record", PG + "--run --state run_done --note 'final: approve · open 0/0/0/0'"),
@@ -738,3 +752,79 @@ def test_same_title_across_implementer_and_fixer_is_one_question(tmp_path):
     qs = out["result"]["questions"]
     assert [(q["from"], q["title"]) for q in qs] == [("implementer", "untitled question")]
     assert out["result"]["tasks"][0]["note"] == "1 question · approve"
+
+
+def test_unrecorded_review_does_not_count(tmp_path):
+    out = simulate(tmp_path, responses={
+        "Task 1 · review 1": review("approve", recorded=False),
+        "Task 1 · review 1 (claude)": review("approve", recorded=False),
+        "Task 1 · review 1 (claude) (retry)": review("approve", recorded=False)})
+    assert labels(out)[:4] == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · review 1 (claude)",
+                               "Task 1 · review 1 (claude) (retry)"]
+    t1 = out["result"]["tasks"][0]
+    assert t1["state"] == "failed" and t1["note"] == "no review result"
+    assert out["result"]["stopped_at"] == 1
+
+
+def test_empty_fix_round_ends_the_loop(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1": fix(commits=[])})
+    assert "Task 1 · review 2" not in labels(out)
+    t1 = out["result"]["tasks"][0]
+    assert t1["state"] == "done" and t1["note"] == "open: 1 medium" and t1["rounds"] == 1
+    assert [m for m in out["logs"] if "made no commits" in m] == [
+        "Task 1 · fix 1 made no commits; review 1 stands"]
+    assert "--findings-json '%s'" % rv_path("task-1-r1.json") in prompt(out, "Task 1 · record")
+
+
+def test_suite_gate_runs_once_after_fix_rounds(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · review 2": review("approve")})
+    names = labels(out)
+    assert names.count("Task 1 · suite") == 1
+    assert names.index("Task 1 · review 2") < names.index("Task 1 · suite") < names.index("Task 1 · record")
+    call = next(c for c in out["calls"] if c["label"] == "Task 1 · suite")
+    assert call["effort"] == "low" and call["phase"] == "Tasks"
+    assert call["schema"] == ["exit", "line"]
+    assert call["schema_full"]["properties"] == {"exit": {"type": "integer"}, "line": {"type": "string"}}
+    assert "run_tests exit N" in call["prompt"] and "Change no file." in call["prompt"]
+    plain = simulate(tmp_path)
+    assert not any(n.endswith("suite") for n in labels(plain))
+
+
+def test_suite_gate_failure_fails_the_task(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · review 2": review("approve"),
+                                        "Task 1 · suite": {"exit": 1, "line": "1 failed, 2 passed"}})
+    r = out["result"]
+    assert r["tasks"][0]["state"] == "failed" and r["stopped_at"] == 1
+    assert r["tasks"][0]["note"] == "suite failed after fix rounds: 1 failed, 2 passed"
+    rec = prompt(out, "Task 1 · record")
+    assert "--task 1 --state failed" in rec and "--run --state run_stopped" in rec
+    assert "--tests '1 failed, 2 passed'" in rec
+    assert "Task 2 · implement" not in labels(out)
+
+
+def test_fixer_prompt_asks_for_targeted_tests(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    p = prompt(out, "Task 1 · fix 1")
+    assert "Run only the tests that cover your fixes" in p
+    assert "run_tests.py" not in p
+    assert "The full test command runs once after the fix rounds." in p
+
+
+def test_record_carries_the_tests_line(tmp_path):
+    out = simulate(tmp_path)
+    assert "--state done --commit bbbbbbb" in prompt(out, "Task 1 · record")
+    assert "--tests '2 passed'" in prompt(out, "Task 1 · record")
+    noisy = simulate(tmp_path, responses={"Task 1 · implement": impl(
+        tests="python -m pytest tests -q -> 14 passed, 1 skipped in 0.52s\nmore")})
+    assert "--tests '14 passed, 1 skipped in 0.52s'" in prompt(noisy, "Task 1 · record")
+    empty = simulate(tmp_path, responses={"Task 1 · implement": impl(tests="")})
+    assert "--tests" not in prompt(empty, "Task 1 · record")
+
+
+def test_summary_reaches_the_log(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": dict(review("approve"), summary="Ship it.")})
+    line = next(m for m in out["logs"] if m.startswith("Task 1 done"))
+    assert line.endswith("· Ship it.")

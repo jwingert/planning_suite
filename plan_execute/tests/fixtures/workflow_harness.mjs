@@ -4,8 +4,8 @@
 //   node workflow_harness.mjs SCRIPT SCENARIO.json
 // SCENARIO: {"args": {...}, "responses": {"<agent label>": <object> | null | [<per call>...]}}
 // Labels without a response get a default: implement → DONE, review → approve (with
-// codex_ok: true for the Codex relay), fix → one commit, record → ok; implement and fix
-// return questions: [].
+// codex_ok: true for the Codex relay, recorded: true), fix → one commit, record → ok,
+// suite → exit 0 with "2 passed"; implement and fix return questions: [].
 import fs from "node:fs";
 
 const [scriptPath, scenarioPath] = process.argv.slice(2);
@@ -23,7 +23,7 @@ const body = src.slice(m.index + m[0].length);
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 const SHA_C = "c".repeat(40);
-const APPROVE = {codex_ok: true, verdict: "approve", counts: {critical: 0, high: 0, medium: 0, low: 0}, path: "x.json"};
+const APPROVE = {codex_ok: true, verdict: "approve", counts: {critical: 0, high: 0, medium: 0, low: 0}, path: "x.json", recorded: true};
 
 function defaults(label) {
   if (/implement$/.test(label)) {
@@ -33,6 +33,7 @@ function defaults(label) {
   if (/review \d+( \(claude\))?( \(retry\))?$/i.test(label)) return APPROVE;
   if (/fix( \d+)?$/i.test(label)) return {head: SHA_C, commits: ["ccccccc fix: finding"], fixed: ["t"], declined: [], tests: "2 passed", questions: []};
   if (/record( \(retry\))?$/.test(label)) return {ok: true, output: "ok"};
+  if (/suite$/.test(label)) return {exit: 0, line: "2 passed"};
   return null;
 }
 

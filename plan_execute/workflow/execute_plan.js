@@ -126,6 +126,8 @@ const CODEX_SCHEMA = {
     verdict: { type: 'string', enum: VERDICTS },
     counts: COUNTS,
     path: { type: 'string', description: 'the review JSON file' },
+    recorded: { type: 'boolean', description: 'true only when the record command exited 0' },
+    summary: { type: 'string', description: 'the review JSON summary' },
   },
   required: ['codex_ok'],
 }
@@ -136,8 +138,19 @@ const REVIEW_SCHEMA = {
     verdict: { type: 'string', enum: VERDICTS },
     counts: COUNTS,
     path: { type: 'string', description: 'the review JSON file' },
+    recorded: { type: 'boolean', description: 'true only when the record command exited 0' },
+    summary: { type: 'string', description: 'the review JSON summary' },
   },
-  required: ['verdict', 'counts', 'path'],
+  required: ['verdict', 'counts', 'path', 'recorded'],
+}
+
+const SUITE_SCHEMA = {
+  type: 'object',
+  properties: {
+    exit: { type: 'integer' },
+    line: { type: 'string' },
+  },
+  required: ['exit', 'line'],
 }
 
 const FIX_SCHEMA = {
@@ -174,8 +187,17 @@ const short = (s) => (isSha(s) ? s.trim().slice(0, 7) : null)
 const blocking = (c) => (c ? c.critical + c.high + c.medium : 0)
 const fmt = (c) => (c ? SEV.map((s) => c[s]).join('/') : '-')
 const words = (s, n) => String(s || '').split(/\s+/).filter(Boolean).slice(0, n).join(' ')
-const validReview = (r) => !!r && VERDICTS.includes(r.verdict) && !!r.counts &&
+const validReview = (r) => !!r && r.recorded === true && VERDICTS.includes(r.verdict) && !!r.counts &&
   SEV.every((s) => Number.isInteger(r.counts[s]) && r.counts[s] >= 0)
+// A test tool's own summary: from the first `N passed|failed|error(s)` to the end of that line.
+function resultLine(s) {
+  const str = String(s || '')
+  const m = /\d+ (passed|failed|errors?)/.exec(str)
+  return m ? str.slice(m.index).split('\n')[0].trim() : words(str, 12)
+}
+const RECORDED = 'Return recorded = true only when the record command exited 0; when it fails, ' +
+  'return recorded = false and do not retry it.'
+
 
 function lines(xs) {
   return xs.filter((x) => x !== null && x !== undefined).join('\n')
@@ -238,7 +260,9 @@ function codexPrompt(scope, k, base, head) {
     '1. Run with the Bash tool in the foreground, timeout 600000 ms:',
     '   ' + code(cmd),
     '2. Exit 0: it printed `verdict · N findings (c/h/m/l)` and wrote ' + b.out + '. Record it: ' + code(b.record),
-    '   Return codex_ok = true, the verdict, counts {critical, high, medium, low} as printed, and path = ' + b.out + '.',
+    '   ' + RECORDED,
+    '   Return codex_ok = true, recorded, the verdict, counts {critical, high, medium, low} as printed, ' +
+      'summary = the `summary` from ' + b.out + ', and path = ' + b.out + '.',
     '3. Exit 1 or 2: run it once more. Exit 3, a second failure, or the call cut off by the tool timeout:',
     '   Codex gave no review. Record nothing and return codex_ok = false.',
     '',
@@ -260,10 +284,11 @@ function claudePrompt(scope, k, base, head) {
     '3. Base: ' + base + '. Declined findings with reasons: ' + b.declined + ' (if it exists).',
     '4. ' + testLine((b.isTask ? 'task-' + b.t.n : 'final') + TAG + '-review-' + k),
     '5. Write the review JSON to ' + b.out + '.',
-    '6. Record it: ' + code(b.record),
+    '6. Record it: ' + code(b.record) + '. ' + RECORDED,
     '',
     'Change no file in the repository and make no commit; write only the review JSON.',
-    'Return: verdict and counts {critical, high, medium, low} as in ' + b.out + ', and path = ' + b.out + '.',
+    'Return: recorded, verdict, counts {critical, high, medium, low} and summary as in ' + b.out +
+      ', and path = ' + b.out + '.',
   ])
 }
 
@@ -286,7 +311,13 @@ function fixPrompt(scope, round, reviewPath, base) {
     '2. Read ' + SKILL + '/prompts/fixer.md and follow it.',
     '3. Findings to address: ' + reviewPath,
     '4. ' + spec + ' The changes under review: ' + code('git -C ' + A.repo + ' diff ' + base + '..HEAD') + '.',
-    '5. ' + testLine((isTask ? 'task-' + t.n : 'final') + TAG + '-fix-' + round),
+    isTask
+      ? '5. Run only the tests that cover your fixes: the test command\'s interpreter and options with its ' +
+        'collection targets replaced by the Test files the task text lists and any test file you added ' +
+        '(for `python -m pytest tests -q`: `python -m pytest <files> -q`). A command you cannot restrict ' +
+        'that way: run it whole. The full test command runs once after the fix rounds. ' +
+        'Test command (from the plan): ' + code(A.test_command) + ', run from ' + A.repo + '.'
+      : '5. ' + testLine('final' + TAG + '-fix-' + round),
     '6. Append a `## Fix round ' + round + '` section to ' + report + ' (a `### Question: <title>` block for each question you return) and one entry per declined finding to ' + declined + '.',
     '',
     'Rules:',
@@ -294,6 +325,11 @@ function fixPrompt(scope, round, reviewPath, base) {
     '',
     'Return: head, commits, fixed (finding titles), declined ({title, reason} each), tests, questions ([] when none).',
   ])
+}
+
+function suitePrompt(t) {
+  return testLine('task-' + t.n + TAG + '-suite') + ' Return exit = the code in the `run_tests exit N` line, ' +
+    'and line = the test tool\'s own summary line above it (for pytest, the `N passed …` line). Change no file.'
 }
 
 function recordPrompt(cmds) {
@@ -354,7 +390,7 @@ async function runReview(scope, k, base, head, ph, label) {
   if (CODEX_FIRST) {
     const cx = await agent(codexPrompt(scope, k, base, head), { label, phase: ph, schema: CODEX_SCHEMA, effort: 'low' })
     if (cx && cx.codex_ok === true && validReview(cx)) {
-      return { verdict: cx.verdict, counts: cx.counts, path: out, reviewer: 'codex' }
+      return { verdict: cx.verdict, counts: cx.counts, path: out, reviewer: 'codex', summary: words(cx.summary, 25) }
     }
     log(label + ': Codex gave no review; the Claude reviewer takes over')
     name = label + ' (claude)'
@@ -362,7 +398,9 @@ async function runReview(scope, k, base, head, ph, label) {
   const opts = withEffort({ label: name, phase: ph, schema: REVIEW_SCHEMA }, reviewBits(scope, k, base, head).effort)
   let rv = await agent(claudePrompt(scope, k, base, head), opts)
   if (!validReview(rv)) rv = await agent(claudePrompt(scope, k, base, head), { ...opts, label: name + ' (retry)' })
-  return validReview(rv) ? { verdict: rv.verdict, counts: rv.counts, path: out, reviewer: 'claude' } : null
+  return validReview(rv)
+    ? { verdict: rv.verdict, counts: rv.counts, path: out, reviewer: 'claude', summary: words(rv.summary, 25) }
+    : null
 }
 
 function outcome(rv) {
@@ -412,6 +450,7 @@ for (const t of A.tasks) {
   const commits = [...(impl.commits || [])]
   let round = 0
   let failNote = null
+  let fixTests = null
   let rv = await runReview({ kind: 'task', task: t }, 1, base, head, 'Tasks', 'Task ' + t.n + ' · review 1')
 
   while (rv && rv.verdict === 'needs-attention' && blocking(rv.counts) > 0 && round < MAX_FIX) {
@@ -424,8 +463,13 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
+    fixTests = fx.tests
     addNew(qs, asked(fx.questions, 'fixer', t.n))
     planDefects(fx, qs, t.n)
+    if ((fx.commits || []).length === 0) {
+      log('Task ' + t.n + ' · fix ' + round + ' made no commits; review ' + round + ' stands')
+      break
+    }
     if (isSha(fx.head)) head = fx.head.trim()
     commits.push(...(fx.commits || []))
     const next = await runReview({ kind: 'task', task: t }, round + 1, base, head, 'Tasks', 'Task ' + t.n + ' · review ' + (round + 1))
@@ -437,6 +481,15 @@ for (const t of A.tasks) {
     rv = next
   }
 
+  // Fixers run only the tests that cover their fixes; the full test command runs once here.
+  let suiteLine = null
+  if (round > 0 && failNote === null && outcome(rv).state === 'done') {
+    const st = await agent(suitePrompt(t), { label: 'Task ' + t.n + ' · suite', phase: 'Tasks', schema: SUITE_SCHEMA, effort: 'low' })
+    suiteLine = st && typeof st.line === 'string' && st.line.trim() ? st.line.trim() : null
+    if (!st || st.exit !== 0) failNote = 'suite failed after fix rounds: ' + words(st ? st.line : '', 8)
+  }
+  const testsLine = suiteLine || (fixTests !== null ? resultLine(fixTests) : '') || resultLine(impl.tests)
+
   const end = failNote ? { state: 'failed', note: failNote } : outcome(rv)
   let state = end.state
   let note = end.note
@@ -447,7 +500,8 @@ for (const t of A.tasks) {
   const sha = short(head)
   const cmds = [
     PROGRESS + ' --task ' + t.n + ' --state ' + state + (sha ? ' --commit ' + sha : '') +
-      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round + ' --note ' + q(note),
+      (rv ? ' --findings-json ' + q(rv.path) : '') + ' --round ' + round +
+      (testsLine ? ' --tests ' + q(testsLine) : '') + ' --note ' + q(note),
   ]
   if (state === 'failed') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' failed review'))
   if (state === 'question') cmds.push(PROGRESS + ' --run --state run_stopped --note ' + q('Task ' + t.n + ' questions'))
@@ -459,7 +513,8 @@ for (const t of A.tasks) {
   questions.push(...qs)
   lastHead = head
   log('Task ' + t.n + ' ' + state + ' · ' + (rv ? rv.verdict + ' ' + fmt(rv.counts) : 'no review') +
-    ' · ' + round + ' fix round' + (round === 1 ? '' : 's') + (failNote ? ' · ' + failNote : ''))
+    ' · ' + round + ' fix round' + (round === 1 ? '' : 's') + (failNote ? ' · ' + failNote : '') +
+    (rv && rv.summary ? ' · ' + rv.summary : ''))
   if (state === 'failed' || state === 'question') {
     stoppedAt = t.n
     log('Run stopped at Task ' + t.n)
