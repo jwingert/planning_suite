@@ -2026,7 +2026,7 @@ def parse_progress(text: str) -> Tuple[List[dict], List[str]]:
             continue
         ev = {"t": t.strip(), "task": task, "state": state}
         bad = []
-        for key in ("commit", "verdict", "note", "base"):
+        for key in ("commit", "verdict", "note", "base", "summary", "tests"):
             v = obj.get(key)
             if v is None:
                 continue
@@ -2078,9 +2078,9 @@ def summarize_progress(events: List[dict], task_ns: List[int]) -> Tuple[Progress
                 warns.append("progress: task %d is not in the plan, ignored" % n)
             continue
         row = cur.setdefault(n, {"state": None, "commit": None, "verdict": None, "findings": None, "round": None,
-                                 "note": None})
+                                 "note": None, "summary": None, "tests": None})
         row["state"] = e["state"]
-        for key in ("commit", "verdict", "findings", "round", "note"):
+        for key in ("commit", "verdict", "findings", "round", "note", "summary", "tests"):
             if key in e:
                 row[key] = e[key]
         at[n] = last_task = i
@@ -2724,8 +2724,19 @@ def progress_phase(pr: Progress, p: Phase) -> str:
     return '<div class="pg-k" data-pg>%s%d/%d done</div>' % (icon("check") if k == len(ns) else "", k, len(ns))
 
 
+RE_TEST_COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
+
+
+def tests_tag(tests: str) -> str:
+    """A test result line's tag: its first two `<int> <word>` counts joined by `, `; without a
+    count, its first 3 words."""
+    counts = ["%s %s" % m.groups() for m in RE_TEST_COUNT.finditer(tests)][:2]
+    return ", ".join(counts) if counts else " ".join(tests.split()[:3])
+
+
 def progress_task(pr: Progress, n: int) -> str:
-    """A task row's state chip, short commit, verdict, finding counts, fix round and note."""
+    """A task row's state chip, short commit, verdict (review summary on hover), finding counts,
+    test tag (the full test line on hover), fix round and note."""
     e = pr.tasks.get(n)
     if e is None:
         return ""
@@ -2735,10 +2746,13 @@ def progress_task(pr: Progress, n: int) -> str:
     if e["commit"]:
         parts.append("<code>%s</code>" % esc(e["commit"][:7]))
     if e["verdict"]:
-        parts.append('<span class="pg-v">%s</span>' % esc(e["verdict"]))
+        hover = ' title="%s"' % esc(e["summary"]) if e.get("summary") else ""
+        parts.append('<span class="pg-v"%s>%s</span>' % (hover, esc(e["verdict"])))
     if e["findings"]:
         parts.append('<span class="pg-f" title="critical/high/medium/low">%s</span>'
                      % "/".join(str(e["findings"][s]) for s in SEVERITIES))
+    if e.get("tests"):
+        parts.append('<span class="pg-t" title="%s">%s</span>' % (esc(e["tests"]), esc(tests_tag(e["tests"]))))
     if e["round"]:
         parts.append("<span>round %d</span>" % e["round"])
     if e["note"]:
@@ -3121,7 +3135,7 @@ def render_html(m: Model, progress: Optional[Progress] = None) -> str:
 
 def sidecar(m: Model, progress: Optional[Progress] = None) -> dict:
     """The page's facts as JSON. With ``progress``: ``progress`` (task number -> its state, commit,
-    verdict, findings, round and note) and ``run`` (started; done, failed, blocked, question and
+    verdict, findings, round, note, summary and tests) and ``run`` (started; done, failed, blocked, question and
     skipped as task-number lists; current, total, state, base, updated)."""
     plan = m.plan
     data = {

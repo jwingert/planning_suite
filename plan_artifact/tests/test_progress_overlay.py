@@ -229,9 +229,9 @@ def test_latest_event_wins_per_key():
     assert warns == []
     assert pr.tasks[2] == {"state": "done", "commit": "3333333", "verdict": "needs-attention",
                            "findings": {"critical": 0, "high": 1, "medium": 0, "low": 0}, "round": 1,
-                           "note": "open: 1 medium"}
+                           "note": "open: 1 medium", "summary": None, "tests": None}
     assert pr.tasks[1] == {"state": "running", "commit": "2222222", "verdict": None, "findings": None,
-                           "round": None, "note": None}
+                           "round": None, "note": None, "summary": None, "tests": None}
     assert pr.counts["done"] == 1 and pr.current == 1
     assert pr.updated == "2026-09-24T10:00:00Z"
 
@@ -481,6 +481,43 @@ def test_task_row_fields():
     assert "round" not in row
 
 
+def task_row(page: str) -> str:
+    return re.search(r'<span class="pg-row" data-pg>(.*?)</span></span><span class="meta">', page).group(1)
+
+
+def test_task_row_shows_tests_tag_and_summary_hover():
+    pr, _ = progress([ev(2, "done", verdict="approve", tests="718 passed, 6 skipped in 1355.48s (0:22:35)",
+                         summary="Ship: all exact values match.")])
+    row = task_row(rp.render_html(model(), pr))
+    assert ('<span class="pg-t" title="718 passed, 6 skipped in 1355.48s (0:22:35)">718 passed, 6 skipped</span>'
+            in row)
+    assert '<span class="pg-v" title="Ship: all exact values match.">approve</span>' in row
+
+
+def test_tests_tag_without_counts_shows_three_words():
+    pr, _ = progress([ev(2, "done", tests="not run: no test command given")])
+    row = task_row(rp.render_html(model(), pr))
+    assert '<span class="pg-t" title="not run: no test command given">not run: no</span>' in row
+
+
+def test_summary_and_tests_are_escaped():
+    pr, _ = progress([ev(2, "done", verdict="approve", tests="<b> 3 passed", summary="a <b> summary")])
+    row = task_row(rp.render_html(model(), pr))
+    assert "<b>" not in row
+    assert 'title="&lt;b&gt; 3 passed"' in row and 'title="a &lt;b&gt; summary"' in row
+
+
+def test_worst_case_task_row_within_25_words():
+    note = " ".join("w%d" % k for k in range(1, 16))
+    pr, _ = progress([ev(2, "fixing", commit="0123456789abcdef", verdict="needs-attention",
+                         findings={"critical": 1, "high": 2, "medium": 3, "low": 4}, round=12, note=note,
+                         summary="Do not ship: several findings remain open in the review.",
+                         tests="1 failed, 718 passed, 6 skipped, 2 errors in 1355.48s (0:22:35)")])
+    row = task_row(rp.render_html(model(), pr))
+    assert ">1 failed, 718 passed</span>" in row
+    assert rp.count_words(re.sub(r"<[^>]+>", " ", row)) <= 25
+
+
 def test_task_key_and_rows_on_example():
     m = model()
     page = rp.render_html(m, example_progress(m))
@@ -624,7 +661,7 @@ def test_sidecar_progress_shape():
     data = rp.sidecar(m, example_progress(m))
     assert list(data["progress"]) == ["1", "2", "3"]
     for entry in data["progress"].values():
-        assert set(entry) == {"state", "commit", "verdict", "findings", "round", "note"}
+        assert set(entry) == {"state", "commit", "verdict", "findings", "round", "note", "summary", "tests"}
     assert {"started", "done", "failed", "current"} <= set(data["run"])
     assert data["run"]["current"] == 3 and data["run"]["done"] == [1, 2] and data["run"]["failed"] == []
     assert data["progress"]["2"]["findings"] == {"critical": 0, "high": 0, "medium": 1, "low": 0}
