@@ -67,9 +67,11 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
    - `reviewer: claude` means Codex is not ready; say so in one line (`/codex:setup` fixes it;
      every prepare checks again).
 
-3. **Watch progress.** Arm a Monitor (timeout_ms 1800000, description `plan run <stem>`) that
-   wakes on every progress event (task start, review, fix round, question, final review, run
-   end), so the page follows each step:
+3. **Watch progress.** Arm the Monitor only when step 4's `publish` is false: the Workflow then
+   re-renders the page but cannot publish it. With `publish` true, the Workflow refreshes and
+   publishes the page itself and no Monitor runs. The Monitor (timeout_ms 1800000, description
+   `plan run <stem>`) wakes on every progress event (task start, review, fix round, question,
+   final review, run end), so the page follows each step:
    ```
    tail -n 0 -F RUN_DIR/progress.jsonl | grep --line-buffered '"state":"'
    ```
@@ -84,10 +86,15 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
 
 4. **Launch the Workflow.** Read `SKILL/workflow/execute_plan.js` and pass its full text as
    `script` (a `scriptPath` outside the working directory is refused):
-   `Workflow({script: <that text>, args: {...run.json, skill_dir: "SKILL", max_fix_rounds: 2, done: [...]}})`
+   `Workflow({script: <that text>, args: {...run.json, skill_dir: "SKILL", max_fix_rounds: 2, done: [...], page: {...}}})`
    - `args` is a JSON object, not a string. `done` = the output of
      `python3 SKILL/scripts/progress.py RUN_DIR done` as numbers (`[]` on a first run).
      run.json's `attempt` keeps the review files of earlier attempts; pass it through.
+   - Pass `page: {cmd: <step 3's render command with --out RUN_DIR/page.html --json RUN_DIR/page.json>,
+     file: RUN_DIR/page.html, url: PLAN_URL, publish: <true only when the `permissions.allow`
+     list in ~/.claude/settings.json holds the exact string "Artifact"; false when the file,
+     key or entry is missing or unreadable>}`. The workflow writes only those two files, so it
+     never races the main session's PAGE. How it refreshes: `references/review.md` (Page).
    - Optional args: `codex_model` (passed to Codex as `--model`), `python` (default `python3`).
    - Optional efforts (`low` … `max`; unset = the agent default): `executor_effort`
      (implementers, fixers), `review_effort` (task reviews), `final_review_effort` (whole-branch
@@ -152,9 +159,11 @@ For each task in plan order not in `done`:
 3. **Fix** (`prompts/fixer.md`) while `needs-attention` with critical + high + medium > 0 and
    rounds < `max_fix_rounds`; the fixer may decline a finding with a reason citing the task text
    or code (`reviews/task-N-declined.md`, passed to every review); a `plan defect` decline is
-   also a question. Records `fixing`.
+   also a question. Records `fixing`. Recorded reviews, a fix round with no commits and the
+   suite gate after fix rounds: `references/review.md` (The loop per task).
 4. **Record** `done` (approve, only low left, or only medium left with note `open: N medium`),
-   `failed` (critical / high left, no review result, or a fixer with no result; the run stops)
+   `failed` (critical / high left, no review result, a fixer with no result, or a failing suite
+   gate; the run stops)
    or `question` (done with questions: the run stops after the task's fixes).
 
 Then a **final review** of the whole branch (`--plan`, from `base`), one fix round if it needs

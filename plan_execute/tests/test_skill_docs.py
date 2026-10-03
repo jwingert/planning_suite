@@ -115,3 +115,33 @@ def test_review_doc_names_the_workflow_timeout():
     body = text(SKILL / "references" / "review.md")
     assert "The Workflow passes 480" in body
     assert "passes 540" not in body
+
+
+def test_fixer_needs_no_test_for_docs():
+    body = text(SKILL / "prompts" / "fixer.md")
+    assert "needs no test" in body
+    assert "only in the Test files the task text lists" in body
+
+
+def test_severity_follows_consequence_in_both_rubrics():
+    import codex_review
+    assert "Severity follows consequence" in text(SKILL / "prompts" / "reviewer.md")
+    assert "Severity follows consequence" in flat(codex_review._frame("task"))
+
+
+def test_plan_format_self_check_names_pinning_tests():
+    body = text(SKILL.parent / "plan_artifact" / "references" / "plan_format.md")
+    self_check = body.split("## 11. Self-check", 1)[1].split("## 12.", 1)[0]
+    assert "test files that pin the old behavior" in self_check
+
+
+def test_skill_passes_page_args():
+    body = text(SKILL / "SKILL.md")
+    for needle in ["page: {cmd:", "RUN_DIR/page.html", 'the exact string "Artifact"', "Monitor only when"]:
+        assert needle in body, needle
+
+
+def test_review_doc_states_the_new_loop():
+    body = text(SKILL / "references" / "review.md")
+    assert "no commits ends the loop" in body
+    assert "suite gate" in body

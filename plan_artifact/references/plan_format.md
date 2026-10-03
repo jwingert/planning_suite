@@ -432,6 +432,8 @@ plan_execute records it and stops when the plan changes mid-run.
 - Every Decided item has a task that implements it, or a Global Constraints line.
 - Every Assumption names the task that would expose its failure, or says `unchecked`.
 - Every Review Focus line is pinned by a named test in the task it names.
+- Every `**Behavior changes:**` line names, in the task's Files list, the test files that pin
+  the old behavior.
 - Names match across tasks: a function, file, column or key is spelled the same everywhere;
   every `Consumes` matches a `Produces`.
 - Every Create / Modify / Delete file is touched by a Do step; every Test file is covered by the

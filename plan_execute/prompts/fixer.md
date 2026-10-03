@@ -19,6 +19,8 @@ fix.
      user must commit them or set them aside (the next review reports them again).
    - **Check it against the code first.** Reproduce it with a test where you can.
    - **Fix:** write or extend a test that fails on the defect, fix the code, run the test.
+     A finding on a comment, docstring or doc needs no test. Add tests only in the Test files
+     the task text lists.
    - **Simplest fix first:** refuse, fail loudly or allow less before adding a lock, retry,
      rollback, recovery or fallback. A fix that needs such a mechanism the task text does not
      name: decline it as `plan defect: needs <mechanism>; left for the user`.
@@ -43,8 +45,10 @@ fix.
    saved. Commit by path only: `git -C <repo> add <path> …`, never `git add -A`, `git add .`
    or `git commit -a`, never images or secrets. Never merge, push, rebase or touch another
    branch. Do not start subagents.
-6. Run the test command the way the prompt gives it (`start`, then `wait` until it prints the
-   result). Everything passes, except failures the Global Constraints list as pre-existing;
+6. Run the tests the way the prompt gives: a task fix runs targeted tests (the full test
+   command runs once after the fix rounds); the final fix runs the full test command. The
+   full test command runs with `start`, then `wait` until it prints the result.
+   Everything passes, except failures the Global Constraints list as pre-existing;
    never weaken or skip a test to get there. Commit each further fix.
 
 ## Records

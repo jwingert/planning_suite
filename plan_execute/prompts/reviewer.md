@@ -55,7 +55,8 @@ failure, races, timeouts), simple first: critical when data is lost or corrupted
 is silently wrong; low when the failure is loud (it raises or refuses and leaves nothing
 wrong recorded) and needs no repair, a rerun succeeding once the cause is gone, unless the
 specification names it; otherwise medium. Prefer a design that avoids a hazard over
-machinery that handles it.
+machinery that handles it. Severity follows consequence: a wrong state that the next render,
+refresh or rerun replaces by itself, with nothing lost or recorded wrong, is low.
 No taste findings: a point with no concrete cost is not a finding, apart from the lows below;
 every quality or docs finding names its concrete cost. Prefer one well-supported finding over
 several weak ones; state inferences as inferences and keep confidence honest.

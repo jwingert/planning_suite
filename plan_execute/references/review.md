@@ -9,7 +9,9 @@ when you rerun a review by hand. `SKILL` = the plan_execute folder; `RUN_DIR` = 
   `SKILL/scripts/codex_review.py`, which runs the Codex companion's adversarial review over the
   commits since the task's base, with the plan context and the task text as its focus. The
   relay does not review the code itself. `prepare_run.py` picks Codex when
-  `codex_review.py --check` prints `ready`, and checks again on every prepare.
+  `codex_review.py --check` prints `ready`, and checks again on every prepare. `--check` runs
+  the companion's setup on a private broker (below), so a busy `/codex` broker does not make
+  Codex unavailable.
 - **Claude** (`reviewer: "claude"`, or Codex gave no review): a separate agent at the default
   effort follows `prompts/reviewer.md` and writes the same JSON shape itself; retried once.
 
@@ -96,7 +98,7 @@ attempts' files stay):
 | file | written by |
 |---|---|
 | `task-N[-a<attempt>]-r1.json` | first review of Task N |
-| `task-N[-a<attempt>]-r<k+1>.json` | re-review after fix round k |
+| `task-N[-a<attempt>]-r<k+1>.json` | re-review after fix round k (none after a round with no commits) |
 | `OUT.json.raw.txt` | only when Codex ran and gave no parseable result |
 | `task-N-declined.md` | fixer, a user overruling, or a ruling: declined findings with reasons; passed to every review of Task N |
 | `final[-a<attempt>]-r1.json`, `-r2.json`, `final-declined.md` | the whole-branch review and its one fix round |
@@ -105,22 +107,36 @@ The final fix round's report is `RUN_DIR/reports/final.md`.
 
 ## The loop per task
 
+A review counts only once recorded: the review agent runs the `progress.py … --state review
+--findings-json` command and returns `recorded = true` only when it exited 0. A Codex review
+that is not recorded counts as no review (the Claude reviewer takes over); a Claude review that
+is not recorded is retried once, then counts as no review result.
+
 1. Review 1 of the commits since the task base.
 2. While the verdict is `needs-attention`, critical + high + medium > 0, and fix rounds <
    `max_fix_rounds` (default 2): the fixer addresses the findings (or declines them with a
-   reason citing the task text or code), then a re-review runs.
-3. End state:
+   reason citing the task text or code) and runs only the tests that cover its fixes; a fix
+   round with commits gets a re-review. A fix round with no commits ends the loop: the last
+   review stands and no re-review runs.
+3. Suite gate: a task with fix rounds whose last review would end it `done` runs the full test
+   command once (`Task N · suite`, log `logs/task-N[-a<attempt>]-suite.log`); a failing gate fails the task.
+4. The record command stores the end state with the last review (`--findings-json`), the fix
+   rounds and `--tests` (the suite gate's result line, else the last fixer's, else the
+   implementer's). `progress.py` refuses `--state done` without a readable `--findings-json`
+   or `--ruled` (a ruling or an overrule, no new review), and writes nothing.
+5. End state:
 
 | what happened | state | note |
 |---|---|---|
 | last review `approve` | done | `approve` (plus any open counts) |
 | only low findings left | done | `open: N low` |
-| only medium left (fix rounds used up) | done | `open: N medium` |
+| only medium left (fix rounds used up, or a fix round with no commits) | done | `open: N medium` |
 | done, and an agent asked questions | question | `N question(s) · <end note>`; the run stops (`run_stopped`) |
-| critical or high left | failed | `open: …`; the run stops (`run_stopped`) |
-| no review result (Codex and Claude both gave none) | failed | `no review result`; the run stops |
+| critical or high left (fix rounds used up, or a fix round with no commits) | failed | `open: …`; the run stops (`run_stopped`) |
+| no review result (Codex and Claude both gave none, or none was recorded) | failed | `no review result`; the run stops |
 | the fixer gave no result | failed | `fixer gave no result in round K`; the run stops |
 | the re-review after a fix gave no result | failed | `no review result after fix round K`; the run stops |
+| the suite gate failed | failed | `suite failed after fix rounds: <result line>`; the run stops |
 
 An implementer that returns BLOCKED (or no result) ends the task `blocked` and stops the run.
 A blocked or failed task keeps its state; its questions still come back in the result.
@@ -132,6 +148,16 @@ After the last task: one review with `--plan` over the whole branch from the run
 round and one re-review. Then `run_done` with the note `final: <verdict> · open c/h/m/l`
 (`· before the fix` when the fixer or the re-review gave no result, so the counts are the
 first review's). Open final findings go to the user; they are not fixed further automatically.
+
+## Page
+
+The Workflow keeps the plan page current itself when SKILL.md step 4 passes `args.page`
+(`{cmd, file, url, publish}`): after the implementer, each review, fix, suite gate and record,
+a low-effort `Page · refresh` agent runs `cmd`, which writes only `RUN_DIR/page.html` and
+`RUN_DIR/page.json`, and with `publish` publishes `file` to `url`. One refresh runs at a time,
+at most one waits. A refresh that fails is logged and the run goes on; a publish refused once
+turns publishing off for the rest of the run. The main session arms its Monitor (SKILL.md step
+3) only when the Workflow cannot publish (`publish` false).
 
 ## Rerun a review by hand
 

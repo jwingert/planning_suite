@@ -279,6 +279,9 @@ One JSON object per line, appended, never rewritten:
 - Run states (`task: null`): `run_started` `final_review` `run_done` `run_stopped`.
 - All keys except `t`, `task`, `state` are optional. The latest event per task wins.
   Unknown keys are ignored.
+- Event keys beyond the example: `ruled` (`true` on a `done` recorded with `--ruled`),
+  `summary` (the review JSON's `summary`, ≤ 25 words, from `--findings-json`), `tests` (the
+  test result line from `--tests`, ≤ 12 words), `base` (from `--base-from`).
 - `progress.py` writes it (`add`); render_plan.py only reads it (stdlib parsing, no import of
   plan_execute).
 
@@ -308,9 +311,10 @@ One JSON object per line, appended, never rewritten:
   `--json`, prints the run.json content.
 
 ### scripts/progress.py
-`python3 progress.py RUN_DIR add --task N|--run --state S [--commit SHA] [--verdict V] [--findings-json REVIEW.json] [--round K] [--note TEXT]`
-(`--findings-json` reads a review JSON (§6 codex_review) and stores the severity counts and the
-verdict.)
+`python3 progress.py RUN_DIR add --task N|--run --state S [--commit SHA] [--verdict V] [--findings-json REVIEW.json] [--round K] [--note TEXT] [--base-from REPO] [--ruled] [--tests TEXT]`
+(`--findings-json` reads a review JSON (§6 codex_review) and stores the severity counts, the
+verdict and the summary.) `--state done` needs a readable `--findings-json` or `--ruled`; the
+rule and when to pass `--ruled`: `plan_execute/references/review.md` (The loop per task).
 `python3 progress.py RUN_DIR show` (a table, one row per task, latest state)
 `python3 progress.py RUN_DIR done` (the done task numbers, space-separated)
 `python3 progress.py RUN_DIR summary --json`
@@ -321,7 +325,8 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
 `python3 codex_review.py --repo REPO --base SHA --out OUT.json (--brief BRIEF | --plan PLAN) [--declined FILE] [--model M]`
 - Companion: env `CODEX_COMPANION`, else the newest (version-sorted)
   `~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs`.
-- `--check` runs `node COMPANION setup --json` and requires `"ready": true`.
+- `--check` runs `node COMPANION setup --json` on a private broker (below) and requires
+  `"ready": true`.
 - Private broker: each review and gap check runs the companion with `CLAUDE_PLUGIN_DATA` set
   to a new `plan-codex-*` folder in the temp dir, so the plugin starts a broker only that run
   uses; your own `/codex` broker is never reused or stopped.
@@ -386,19 +391,19 @@ For each task in plan order that is not in `done`, sequentially:
 2. **Review:** an agent (effort low) runs `codex_review.py … --brief` into
    `reviews/task-N-r<k>.json`. On exit 3, or with reviewer "claude", it reviews the diff itself
    following `prompts/reviewer.md` and writes the same JSON shape. It records `review` with
-   `--findings-json`. Schema `{verdict, counts:{critical,high,medium,low}, path, reviewer}`.
+   `--findings-json`; a review counts only once recorded (`plan_execute/references/review.md`, The loop per task).
+   Schema `{verdict, counts:{critical,high,medium,low}, path, recorded, summary}`.
 3. **Fix loop:** while the verdict is needs-attention, critical+high+medium > 0 and k <
    max_fix_rounds, a fixer agent reads `prompts/fixer.md`, the findings, the brief and the
    report. It fixes, commits, and may decline a finding with a reason (written to
    `reviews/task-N-declined.md`). Simplest fix first: refuse, fail loudly or allow less
    before a new lock, retry, rollback, recovery or fallback; one the task does not name is
    declined as a plan defect, and a loud rerunnable failure the task does not name may be
-   declined. A `plan defect` decline is also a question. Then re-review with `--declined`.
-   Records `fixing` round k.
-4. **Record:** an agent (effort low) appends the final state. It is `done` (approve, or only low
-   findings left, or only medium left, with note `open: N medium`), `failed` (critical/high
-   left; stop the run after recording) or `question` (done, and an agent asked questions;
-   stop the run after recording).
+   declined. A `plan defect` decline is also a question. Records `fixing` round k. A task
+   fixer runs only the tests that cover its fixes. Re-review, the round with no commits that
+   ends the loop, and the suite gate after fix rounds: `plan_execute/references/review.md` (The loop per task).
+4. **Record:** an agent (effort low) appends the final state with `--tests`. The end states
+   (`done`, `failed`, `question`) and their notes: `plan_execute/references/review.md` (The loop per task, end states).
 After all tasks: a **final review** with `--plan`, scope = whole branch from `base`. Record
 `final_review`. If needs-attention with critical/high/medium, one fix round and one re-review.
 Record `run_done`.
@@ -413,8 +418,10 @@ path; never `git add -A` / `.`, never images, never secrets.
 2. `prepare_run.py PLAN --json` → run.json. On exit 2, ask the user.
 3. Arm a Monitor on progress.jsonl that wakes on every progress event (`"state":"`: task
    start, review, fix round, question, final review, run end). On each event, re-render with `--progress`, republish the plan page to its URL, and post one
-   status line.
-4. Launch the Workflow with `scriptPath = <skill_dir>/workflow/execute_plan.js` and args. Store
+   status line. The Monitor runs only when the Workflow cannot publish the page; otherwise the
+   Workflow refreshes and publishes it itself (`args.page`): `plan_execute/references/review.md` (Page).
+4. Launch the Workflow with `scriptPath = <skill_dir>/workflow/execute_plan.js` and args (with
+   `page`, SKILL.md step 4). Store
    its run id in run.json (`workflow_run_id`). After an interruption in the same session, resume
    with `resumeFromRunId`. In a new session, run prepare_run again (it reports the done tasks)
    and launch fresh with `done` filled in.
