@@ -172,7 +172,6 @@ def test_prompts_ask_for_questions(tmp_path):
     assert prompt(out, "Task 1 · implement").endswith(
         "concerns, questions (as in your report; questions = [] when none).")
     fix = prompt(out, "Task 1 · fix 1")
-    assert "### Question: <title>" in fix
     assert fix.endswith("tests, questions ([] when none).")
 
 
@@ -254,8 +253,8 @@ def test_fix_loop_until_max_then_failed_stops_run(tmp_path):
     out = simulate(tmp_path, responses={
         "Task 1 · review 1": high, "Task 1 · review 2": high, "Task 1 · review 3": high})
     assert labels(out) == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · fix 1",
-                           "Task 1 · review 2", "Task 1 · fix 2", "Task 1 · review 3",
-                           "Task 1 · record"]
+                           "Task 1 · fix 1 · record", "Task 1 · review 2", "Task 1 · fix 2",
+                           "Task 1 · fix 2 · record", "Task 1 · review 3", "Task 1 · record"]
     r = out["result"]
     assert r["stopped_at"] == 1 and r["final"] is None
     t1 = r["tasks"][0]
@@ -269,7 +268,9 @@ def test_fix_loop_until_max_then_failed_stops_run(tmp_path):
     assert "--task 1 --state fixing --round 2" in fix
     assert "/skills/plan_execute/prompts/fixer.md" in fix and rv_path("task-1-r2.json") in fix
     assert CONTEXT in fix
-    assert RUN + "/reviews/task-1-declined.md" in fix
+    rec2 = prompt(out, "Task 1 · fix 2 · record")
+    assert "record_fix.py" in rec2
+    assert "--declined '%s/reviews/task-1-declined.md'" % RUN in rec2
     rv2 = prompt(out, "Task 1 · review 2")
     assert "--out '%s/reviews/task-1-r2.json'" % RUN in rv2
     assert "--declined '%s/reviews/task-1-declined.md'" % RUN in rv2
@@ -404,9 +405,13 @@ def test_all_done_goes_straight_to_final_review(tmp_path):
 def test_final_review_gets_one_fix_round(tmp_path):
     out = simulate(tmp_path, responses={"Final review 1": review(m=2, path="f1.json"),
                                         "Final review 2": review(m=1, path="f2.json")})
-    assert labels(out)[-4:] == ["Final review 1", "Final fix", "Final review 2", "Run · record"]
+    assert labels(out)[-5:] == ["Final review 1", "Final fix", "Final fix · record", "Final review 2",
+                                "Run · record"]
     fix = prompt(out, "Final fix")
-    assert rv_path("final-r1.json") in fix and RUN + "/reviews/final-declined.md" in fix
+    assert rv_path("final-r1.json") in fix
+    frec = prompt(out, "Final fix · record")
+    assert "--declined '%s/reviews/final-declined.md'" % RUN in frec
+    assert "--report '%s/reports/final.md'" % RUN in frec
     assert "--state fixing" not in fix
     assert "--declined '%s/reviews/final-declined.md'" % RUN in prompt(out, "Final review 2")
     final = out["result"]["final"]
@@ -476,10 +481,11 @@ def test_prompt_commands_run_against_the_real_scripts(tmp_path, repo, plan):
     cmds = [c for call in out["calls"] for c in re.findall(r"`([^`\n]+)`", call["prompt"])
             if c.startswith(sys.executable + " ")]
     # a fix round that commits nothing ends the loop: no review 2; the suite gate runs before the record
-    assert labels(out)[:5] == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · fix 1",
-                               "Task 1 · suite", "Task 1 · record"]
-    # running x2, fixing, 3 reviews x2 (codex + record), 3 records, start + wait x3 (2 implement, 1 suite)
-    assert len(cmds) == 18
+    assert labels(out)[:6] == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · fix 1",
+                               "Task 1 · fix 1 · record", "Task 1 · suite", "Task 1 · record"]
+    # running x2, fixing, 3 reviews x2 (codex + record), 1 fix record, 3 records,
+    # start + wait x3 (2 implement, 1 suite)
+    assert len(cmds) == 19
     printed = []
     for c in cmds:
         res = subprocess.run(["bash", "-c", c], capture_output=True, text=True, env=base_env())
@@ -595,8 +601,8 @@ def test_other_findings_are_fixed_before_the_stop(tmp_path):
                                         "Task 1 · fix 1": fix(declined=[DEFECT]),
                                         "Task 1 · review 2": review(m=1),
                                         "Task 1 · review 3": review("approve")})
-    assert labels(out)[-4:] == ["Task 1 · fix 2", "Task 1 · review 3", "Task 1 · suite",
-                                "Task 1 · record"]
+    assert labels(out)[-5:] == ["Task 1 · fix 2", "Task 1 · fix 2 · record", "Task 1 · review 3",
+                                "Task 1 · suite", "Task 1 · record"]
     assert out["result"]["tasks"][0]["state"] == "question"
     assert "Task 2 · implement" not in labels(out)
 
@@ -915,3 +921,33 @@ def test_failed_render_skips_publish_keeps_it_on(tmp_path):
     assert len(calls) > 1
     assert "Do not publish." not in calls[1]["prompt"] and PAGE_URL in calls[1]["prompt"]
     assert not any(m.startswith("Page · publishing off") for m in out["logs"])
+
+
+def test_fix_records_follow_each_fix(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1, path=rv_path("task-1-r1.json")),
+                                        "Task 1 · fix 1": fix(fixed=["A finding"]),
+                                        "Task 1 · review 2": review("approve")})
+    names = labels(out)
+    i = names.index("Task 1 · fix 1")
+    assert names[i:i + 3] == ["Task 1 · fix 1", "Task 1 · fix 1 · record", "Task 1 · review 2"]
+    rec = prompt(out, "Task 1 · fix 1 · record")
+    assert "--round 1" in rec
+    assert "--review '%s'" % rv_path("task-1-r1.json") in rec
+    assert '"fixed":["A finding"]' in rec
+    assert "--report '%s/reports/task-1.md'" % RUN in rec
+
+
+def test_unwritten_fix_records_fail_the_task(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1),
+                                        "Task 1 · fix 1 · record": {"ok": False, "output": "x"}})
+    t1 = out["result"]["tasks"][0]
+    assert t1["state"] == "failed" and t1["note"] == "fix round 1 records not written"
+    assert "Task 1 · review 2" not in labels(out)
+    assert out["result"]["stopped_at"] == 1
+
+
+def test_fixer_prompt_writes_no_records(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1)})
+    p = prompt(out, "Task 1 · fix 1")
+    assert "-declined.md" not in p
+    assert "## Fix round" not in p

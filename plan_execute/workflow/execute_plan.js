@@ -68,6 +68,7 @@ const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'"
 const code = (s) => '`' + s + '`'
 const PROGRESS = PY + ' ' + q(SKILL + '/scripts/progress.py') + ' ' + q(RUN) + ' add'
 const CODEX = PY + ' ' + q(SKILL + '/scripts/codex_review.py')
+const RECORD_FIX = PY + ' ' + q(SKILL + '/scripts/record_fix.py')
 // A test command can outlast one Bash call (10 min at most), and an agent's result returns the
 // moment its turn ends, so every agent starts it detached and waits in bounded calls.
 const RUN_TESTS = PY + ' ' + q(SKILL + '/scripts/run_tests.py') + ' ' + q(RUN)
@@ -313,11 +314,31 @@ function claudePrompt(scope, k, base, head) {
   ])
 }
 
+function fixPaths(scope) {
+  const isTask = scope.kind === 'task'
+  const t = scope.task
+  return {
+    declined: isTask ? REVIEWS + '/task-' + t.n + '-declined.md' : REVIEWS + '/final-declined.md',
+    report: isTask ? t.report : RUN + '/reports/final.md',
+  }
+}
+
+// The command that writes a fix round's records (report section, question blocks, declined
+// lines) from the fixer's result. Backticks in the JSON become \u0060 so the command stays
+// one code span in the record prompt; record_fix.py decodes them back.
+function fixRecord(scope, round, reviewPath, fx) {
+  const { declined, report } = fixPaths(scope)
+  const data = JSON.stringify({
+    head: fx.head, commits: fx.commits, fixed: fx.fixed, declined: fx.declined,
+    tests: fx.tests, questions: fx.questions,
+  }).replace(/`/g, '\\u0060')
+  return RECORD_FIX + ' --report ' + q(report) + ' --declined ' + q(declined) + ' --review ' + q(reviewPath) +
+    ' --round ' + round + ' --fix ' + q(data)
+}
+
 function fixPrompt(scope, round, reviewPath, base) {
   const isTask = scope.kind === 'task'
   const t = scope.task
-  const declined = isTask ? REVIEWS + '/task-' + t.n + '-declined.md' : REVIEWS + '/final-declined.md'
-  const report = isTask ? t.report : RUN + '/reports/final.md'
   const spec = isTask
     ? 'The task text (the brief): ' + t.brief + '. ' + CONTEXT_LINE + '. The implementer\'s report: ' + t.report + '.'
     : 'The plan: ' + A.plan + ' (Goal, Global Constraints, Review Focus, and the task a finding touches; ' +
@@ -339,7 +360,6 @@ function fixPrompt(scope, round, reviewPath, base) {
         'that way: run it whole. The full test command runs once after the fix rounds. ' +
         'Test command (from the plan): ' + code(A.test_command) + ', run from ' + A.repo + '.'
       : '5. ' + testLine('final' + TAG + '-fix-' + round),
-    '6. Append a `## Fix round ' + round + '` section to ' + report + ' (a `### Question: <title>` block for each question you return) and one entry per declined finding to ' + declined + '.',
     '',
     'Rules:',
     RULES,
@@ -520,6 +540,11 @@ for (const t of A.tasks) {
       failNote = 'fixer gave no result in round ' + round
       break
     }
+    const fr = await record([fixRecord({ kind: 'task', task: t }, round, rv.path, fx)], 'Task ' + t.n + ' · fix ' + round + ' · record', 'Tasks')
+    if (!fr || !fr.ok) {
+      failNote = 'fix round ' + round + ' records not written'
+      break
+    }
     fixTests = fx.tests
     addNew(qs, asked(fx.questions, 'fixer', t.n))
     planDefects(fx, qs, t.n)
@@ -599,13 +624,18 @@ if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts)
   const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
   refresh()
   if (fx) {
+    const fr = await record([fixRecord(FINAL, 1, finalRv.path, fx)], 'Final fix · record', 'Final review')
     const fq = asked(fx.questions, 'fixer', null)
     planDefects(fx, fq, null)
     questions.push(...fq)
     if (isSha(fx.head)) head = fx.head.trim()
-    const again = await runReview(FINAL, 2, A.base, head, 'Final review', 'Final review 2')
-    if (again) finalRv = again
-    else stale = 'counts from before the fix; the re-review gave no result'
+    if (!fr || !fr.ok) {
+      stale = 'counts from before the fix; the fix records were not written'
+    } else {
+      const again = await runReview(FINAL, 2, A.base, head, 'Final review', 'Final review 2')
+      if (again) finalRv = again
+      else stale = 'counts from before the fix; the re-review gave no result'
+    }
   } else {
     stale = 'counts from before the fix; the fixer gave no result'
   }

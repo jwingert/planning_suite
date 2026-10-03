@@ -53,32 +53,7 @@ fix.
 
 ## Records
 
-Append to the report file:
-
-````
-## Fix round K
-**Head:** <full sha>
-- fixed: <finding title> · <short sha>
-- declined: <finding title> · <reason>
-- question: <finding title>
-- left: <finding title> (low)
-- tests: `<command>` → <result line>
-
-### Question: <title>
-- task text: "<the task line, quoted>"
-- gap: <what the task text does not settle>
-- options: reading: <…> | leave out: <…> | add: <…>
-- recommend: <option> · <why>
-````
-
-Add one `### Question:` block per question you return, after the record.
-
-Append one line per declined finding to the declined file (create it if missing). The next
-review reads it and raises a declined finding again only if the reason is wrong:
-
-````
-- <finding title> (<severity>, <file>:<line_start>) · reason: <reason citing the task text or the code>
-````
+The workflow writes your `## Fix round K` section, question blocks and declined lines from what you return; do not edit the report or the declined file. In fixed and declined, give each finding's title exactly as the review file has it.
 
 Return: head (full sha after your last commit), commits (`<short sha> <subject>` each), fixed
 (finding titles), declined (`{title, reason}` each), tests (command and result line),
