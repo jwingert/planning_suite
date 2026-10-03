@@ -332,6 +332,22 @@ def test_carry_over_keeps_summary_and_tests(repo, plan, tmp_path):
 
 
 @needs_node
+def test_carry_over_keeps_settings_and_final_declined(repo, plan):
+    assert prep(plan, repo).returncode == 0
+    run_dir = run_dir_of(repo)
+    data = json.loads((run_dir / "run.json").read_text())
+    data["settings"] = {"max_fix_rounds": 2}
+    (run_dir / "run.json").write_text(json.dumps(data, indent=1) + "\n")
+    body = "- H (high, h.py:4) · reason: overruled by user\n".encode("utf-8")
+    (run_dir / "reviews" / "final-declined.md").write_bytes(body)
+    plan.write_text(plan.read_text().replace("Any other unit raises", "Every other unit raises"))
+    res = prep(plan, repo, "--carry-over")
+    assert res.returncode == 0, res.stderr
+    assert json.loads((run_dir / "run.json").read_text())["settings"] == {"max_fix_rounds": 2}
+    assert (run_dir / "reviews" / "final-declined.md").read_bytes() == body
+
+
+@needs_node
 def test_carry_over_reruns_a_changed_task_and_its_dependents(repo, plan):
     assert prep(plan, repo).returncode == 0
     run_dir = run_dir_of(repo)

@@ -496,6 +496,10 @@ const questions = []
 let stoppedAt = null
 let lastHead = null
 
+// A relaunch shows the run's recorded state before its first task starts.
+refresh()
+await pageChain
+
 for (const t of A.tasks) {
   if (DONE.has(t.n)) {
     results.push({ n: t.n, state: 'done', commits: [], verdict: null, counts: null, rounds: 0, earlier: true })

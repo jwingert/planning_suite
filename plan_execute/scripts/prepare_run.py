@@ -19,7 +19,8 @@ worktree, branch or base.
 --carry-over (plan changed): moves the old run folder to <stem>.<old sha8>, starts a new
 run from the old base, and carries over each done task whose brief is unchanged, whose
 commit is still on the branch and whose dependencies are carried over too. The first task
-that runs again keeps its recorded base when it had not finished.
+that runs again keeps its recorded base when it had not finished. run.json `settings` and
+reviews/final-declined.md carry over too.
 
 --questions-to names who rules on the questions a run returns; the mode is stored as run.json
 `questions_to` (default `orchestrator`). A resume without the flag keeps the stored mode; a
@@ -328,6 +329,9 @@ def carry_over(prev_dir: Path, run_dir: Path, run: dict, repo: Path) -> list:
                 progress.append_event(run_dir, {"task": n, "state": "queued", "base": b,
                                                 "note": "task base kept from the earlier run"})
         again.append(n)
+    final_declined = prev_dir / "reviews" / "final-declined.md"
+    if final_declined.is_file():
+        shutil.copy2(final_declined, run_dir / "reviews" / final_declined.name)
     fmt = lambda ns: " ".join(str(n) for n in ns) or "none"  # noqa: E731
     return ["carried over: %s" % fmt(carried), "runs again: %s" % fmt(again),
             "earlier run: %s" % prev_dir]
@@ -448,6 +452,8 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False, questions_to=No
         write_context(run_dir, text, tasks)
         reviewer = reviewer_now()
         run = new_run(plan, sha8, text, repo, branch, base, run_dir, tasks, reviewer, mode)
+        if prev and isinstance(old.get("settings"), dict):
+            run["settings"] = old["settings"]
         write_json(run_file, run)
         progress.append_event(run_dir, {
             "task": None, "state": "run_started", "base": run["base"],

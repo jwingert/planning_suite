@@ -871,6 +871,12 @@ def test_refreshes_follow_steps(tmp_path):
         assert c["schema"] == ["rendered", "published", "attempted", "error"]
 
 
+def test_run_refreshes_before_the_first_task(tmp_path):
+    out = simulate(tmp_path, run_args(page=page(publish=False)))
+    assert out["error"] is None
+    assert labels(out)[0] == "Page · refresh"
+
+
 def test_publish_prompt_reads_then_publishes(tmp_path):
     out = simulate(tmp_path, run_args(page=page(publish=True)))
     assert out["error"] is None

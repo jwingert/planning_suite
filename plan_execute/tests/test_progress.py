@@ -280,7 +280,9 @@ def test_summary_and_tests_are_stored_short(run_dir, tmp_path):
     assert data["tasks"][1]["summary"] is None and data["tasks"][1]["tests"] is None
 
 
-def test_skill_ruling_commands_pass_ruled():
+def test_skill_restarts_use_resume_run():
     body = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert 'add --task N --state done --ruled --note "overruled by user"' in body
-    assert '--state done --ruled --note "ruled: <ruling>"' in body
+    for needle in ("resume_run.py RUN_DIR overrule", "resume_run.py RUN_DIR rule",
+                   "resume_run.py RUN_DIR args", "resume_run.py RUN_DIR launched"):
+        assert needle in body, needle
+    assert "--state done --note" not in body

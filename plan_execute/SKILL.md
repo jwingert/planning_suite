@@ -27,6 +27,7 @@ record, in plan order, while you keep the plan page current and report to the us
 |---|---|
 | `scripts/prepare_run.py PLAN [--repo R] [--base SHA] [--carry-over] [--questions-to orchestrator|user] [--json]` | lint (files at the run's base), run folder, briefs, run.json; exit 1 lint / no test command / bad input, 2 run folder does not match |
 | `scripts/progress.py RUN_DIR add\|show\|done\|summary --json` | the run's progress.jsonl |
+| `scripts/resume_run.py RUN_DIR args\|launched\|overrule\|rule …` | the Workflow args, the launch record, overrules and rulings; exit 1 refused, nothing written |
 | `scripts/codex_review.py --check` / `--repo … --base … --out … --brief\|--plan …` | Codex review → JSON; exit 3 = no result |
 | `scripts/run_tests.py RUN_DIR start\|wait LOG` | the test command, detached; `wait` blocks ≤ 100 s, exits with its code or 124 = still running |
 | `workflow/execute_plan.js` | the Workflow script (its text is passed as `script`): tasks, reviews, fix rounds, final review |
@@ -86,28 +87,34 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
 
 4. **Launch the Workflow.** Read `SKILL/workflow/execute_plan.js` and pass its full text as
    `script` (a `scriptPath` outside the working directory is refused):
-   `Workflow({script: <that text>, args: {...run.json, skill_dir: "SKILL", max_fix_rounds: 2, done: [...], page: {...}}})`
-   - `args` is a JSON object, not a string. `done` = the output of
-     `python3 SKILL/scripts/progress.py RUN_DIR done` as numbers (`[]` on a first run).
-     run.json's `attempt` keeps the review files of earlier attempts; pass it through.
-   - Pass `page: {cmd: <step 3's render command with --out RUN_DIR/page.html --json RUN_DIR/page.json>,
+   `Workflow({script: <that text>, args: <the output of resume_run.py RUN_DIR args>})`
+   - The first launch runs
+     `python3 SKILL/scripts/resume_run.py RUN_DIR args --settings '<json>'`; it stores the
+     settings as run.json `settings`. Every relaunch runs
+     `python3 SKILL/scripts/resume_run.py RUN_DIR args`, which reuses them. Its one JSON line
+     is the Workflow `args` (a JSON object, not a string): run.json, the settings, `skill_dir`
+     and `done` (the done tasks as numbers). run.json's `attempt` keeps the review files of
+     earlier attempts.
+   - Settings keys: `max_fix_rounds` (2), the efforts below, and
+     `page: {cmd: <step 3's render command with --out RUN_DIR/page.html --json RUN_DIR/page.json>,
      file: RUN_DIR/page.html, url: PLAN_URL, publish: <true only when the `permissions.allow`
      list in ~/.claude/settings.json holds the exact string "Artifact"; false when the file,
      key or entry is missing or unreadable>}`. The workflow writes only those two files, so it
      never races the main session's PAGE. How it refreshes: `references/review.md` (Page).
-   - Optional args: `codex_model` (passed to Codex as `--model`), `python` (default `python3`).
+   - Optional settings: `codex_model` (passed to Codex as `--model`), `python` (default
+     `python3`).
    - Optional efforts (`low` … `max`; unset = the agent default): `executor_effort`
      (implementers, fixers), `review_effort` (task reviews), `final_review_effort` (whole-branch
      review). A review effort reaches both the Claude reviewer and Codex (`--effort`; `max` →
      `xhigh`, Codex's top tier). Codex needs a companion whose review command takes `--effort`,
      or a `~/.codex/config.toml` that already sets that effort; otherwise that review falls back
      to the Claude reviewer at the same effort.
-   - The result names the saved script path and the run id: edit run.json,
-     `"workflow_script": null` → that path, `"workflow_run_id": null` → the id.
+   - The result names the saved script path and the run id: run
+     `python3 SKILL/scripts/resume_run.py RUN_DIR launched --run-id <id> --script <path>`.
    - **Resume.** Interrupted in this session:
      `Workflow({scriptPath: <workflow_script>, resumeFromRunId: <workflow_run_id>, args})` with
      the same args. In a new session: run step 2 again (it keeps run.json and reports the done
-     tasks), then launch fresh with `script` and `done` filled in.
+     tasks), then `resume_run.py RUN_DIR args` and launch fresh with `script`.
 
 5. **Report.** When the Workflow returns `{tasks, final, stopped_at, questions}`:
    - one line per task: state, commits, verdict, `c/h/m/l`, fix rounds;
@@ -180,15 +187,19 @@ merge, push or touch other branches; implementers never start subagents or stage
 | plan edited mid-run | prepare_run exits 2 | ask: restore the plan, or continue with `--carry-over` |
 | Codex unavailable | Claude reviewer takes over | say so once |
 
-After the user resolves a stop: re-run step 2 and launch with `done` filled in; the stopped task
-runs again from its recorded base and its report.
-- **Overrule** a finding: append `- <title> (<severity>, <file>:<line>) · reason: overruled by
-  user` to `RUN_DIR/reviews/task-N-declined.md` and `RUN_DIR/reviews/final-declined.md`, then
-  `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --ruled --note "overruled by user"`.
+After the user resolves a stop: re-run step 2, then `resume_run.py RUN_DIR args` and launch
+(step 4); the stopped task runs again from its recorded base and its report.
+- **Overrule** a finding:
+  `python3 SKILL/scripts/resume_run.py RUN_DIR overrule --task N --title "<title>"` (one
+  `--title` per finding). It declines the finding of the task's latest review in
+  `reviews/task-N-declined.md` and `reviews/final-declined.md`, and prints `Task N done` once
+  no critical or high finding of that review is left (it records the task `done`), else
+  `Task N runs again · open: <titles>`.
 - **Plan edited:** `python3 SKILL/scripts/prepare_run.py PLAN --repo REPO --carry-over --json`
   moves the old run folder to `plan_runs/<plan-stem>.<old sha8>/` and starts a new run from the
   old base. `carried over:` lists the done tasks that stay done (brief, commit and dependencies
-  unchanged); `runs again:` the rest. Re-render and republish the page, then launch.
+  unchanged); `runs again:` the rest. run.json `settings` and `final-declined.md` carry over.
+  Re-render and republish the page, then `resume_run.py RUN_DIR args` and launch.
 
 ## Rulings
 
@@ -197,9 +208,12 @@ Questions come back with `task` (`null`: final review), `from`, `title`, `task_t
 - `orchestrator`: rule alone only on a `reading:` the task text supports or a `leave out:`;
   an `add:`, a changed Decided item or data outside the repository goes to the user.
 - `user`: PushNotification when available, then AskUserQuestion, the recommended option first.
-Record each ruling in `RUN_DIR/reviews/task-N-declined.md` and `final-declined.md` as
-`- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>`. A `question`
-task that stands as built → `python3 SKILL/scripts/progress.py RUN_DIR add --task N --state done --ruled --note "ruled: <ruling>"`,
+Record each ruling with
+`python3 SKILL/scripts/resume_run.py RUN_DIR rule --task N --title "<title>" --by <orchestrator|user> --ruling "<ruling>"`
+(`--final` in place of `--task N` for `task: null`); it writes
+`- <title> (question, Task N) · reason: ruled by <orchestrator|user>: <ruling>` to
+`reviews/task-N-declined.md` and `final-declined.md`. A `question` task that stands as built →
+add `--stands` (`python3 SKILL/scripts/resume_run.py RUN_DIR rule … --stands` records it done),
 then step 2 and launch; a failed or blocked task keeps its state (Stop rules). Code needed → edit
 the plan with plan_artifact, then **Plan edited**. Rule `task: null` questions before step 7.
 
