@@ -324,6 +324,18 @@ def test_check_sweeps_first(tmp_path, procs):
     assert wait_dead([s.pid], 2)
 
 
+def test_check_runs_setup_on_a_private_broker(tmp_path):
+    rec = tmp_path / "env.json"
+    res = run("codex_review.py", "--check", env=base_env(FAKE_CODEX_ENV=rec))
+    assert res.returncode == 0, res.stderr
+    got = json.loads(rec.read_text())
+    data = Path(got["CLAUDE_PLUGIN_DATA"])
+    assert data.parent == Path(tempfile.gettempdir())
+    assert data.name.startswith("plan-codex-")
+    assert got["PLAN_SUITE_CODEX_OWNER"]
+    assert data.exists() is False
+
+
 def test_no_proc_runs_as_before_with_a_warning(repo, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(codex_review, "PROC", tmp_path / "noproc")
     assert codex_review.isolate(str(repo)) is None

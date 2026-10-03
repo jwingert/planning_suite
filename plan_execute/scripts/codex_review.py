@@ -223,7 +223,9 @@ def node_bin():
 
 
 def check():
-    """(ok, message, companion_path_or_None). Stops the trees of exited earlier runs first."""
+    """(ok, message, companion_path_or_None). Stops the trees of exited earlier runs first.
+    Setup runs on a private broker (with /proc; without it, on the inherited environment, as
+    reviews do), so a busy shared broker does not make Codex unavailable."""
     sweep_stale()
     comp = find_companion()
     if comp is None:
@@ -233,17 +235,19 @@ def check():
     node = node_bin()
     if not node:
         return False, "unavailable: node not found on PATH", comp
+    iso = None
     try:
-        proc = subprocess.run([node, str(comp), "setup", "--json"], capture_output=True,
-                              text=True, timeout=SETUP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return False, "unavailable: companion setup timed out", comp
+        iso = isolate(os.getcwd())
+        rc, out, err = run_companion([node, str(comp), "setup", "--json"], SETUP_TIMEOUT, iso)
     except OSError as exc:
+        release(iso)   # Popen failed before run_companion could remove the private folder
         return False, "unavailable: %s" % exc, comp
+    if rc is None:
+        return False, "unavailable: companion setup timed out", comp
     try:
-        report = json.loads(proc.stdout)
+        report = json.loads(out)
     except ValueError:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or ["no output"]
+        tail = (err or out or "").strip().splitlines()[-1:] or ["no output"]
         return False, "unavailable: companion setup gave no JSON (%s)" % tail[0], comp
     if not isinstance(report, dict) or report.get("ready") is not True:
         steps = report.get("nextSteps") if isinstance(report, dict) else None
