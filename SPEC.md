@@ -76,6 +76,8 @@ plan_execute/
     prepare_run.py
     progress.py
     codex_review.py
+    record_fix.py                  # writes a fix round's report section and declined lines
+    resume_run.py                  # Workflow args, launch record, overrules, rulings
   workflow/
     execute_plan.js                # the Workflow script
   prompts/
@@ -86,6 +88,8 @@ plan_execute/
     test_prepare_run.py
     test_progress.py
     test_codex_review.py           # with a fake companion
+    test_record_fix.py
+    test_resume_run.py
     fixtures/...
 ```
 
@@ -252,9 +256,9 @@ without it.
   in the accent color.
 - Task rows get a state chip: done = accent + `check`; queued/running/review/fixing = neutral;
   `fixing` and `question` = warn, no icon; failed/blocked = danger + `x`. Also the short commit
-  sha in code, the verdict (`approve` / `needs-attention`) with finding counts `c/h/m/l`, the
-  fix round, and the note.
-- Sidecar gains `progress: {task: {state, commit, verdict, findings, round, note}}` and run-level
+  sha in code, the verdict (`approve` / `needs-attention`; the review `summary` on hover) with
+  finding counts `c/h/m/l`, the test result tag (`tests`), the fix round, and the note.
+- Sidecar gains `progress: {task: {state, commit, verdict, findings, round, note, summary, tests}}` and run-level
   `{started, done, failed, current}`.
 - Colours stay within the 4 families (neutral, accent, amber = warn, red = danger).
   measure_page must pass on a page rendered with the example progress file.
@@ -301,7 +305,8 @@ One JSON object per line, appended, never rewritten:
   `run.json`:
   `{plan, plan_sha8, repo, branch, base, run_dir, test_command, reviewer, companion, questions_to, tasks:[{n, title, depends, brief, report, reviews}], created, workflow_run_id: null}`.
   - `questions_to` = `--questions-to` (`orchestrator` by default, or `user`): who rules the
-    run's questions; kept on resume and carry-over.
+    run's questions; kept on resume and carry-over. `--carry-over` also keeps run.json
+    `settings` and copies `reviews/final-declined.md`.
   - `reviewer` = "codex" when `codex_review.py --check` succeeds, else "claude".
   - `test_command` comes from the Global Constraints line `Test command: `…``. Null if absent.
   - `report` = `<run_dir>/reports/task-N.md`; `reviews` = `<run_dir>/reviews/`.
@@ -319,6 +324,21 @@ rule and when to pass `--ruled`: `plan_execute/references/review.md` (The loop p
 `python3 progress.py RUN_DIR done` (the done task numbers, space-separated)
 `python3 progress.py RUN_DIR summary --json`
 Atomic append (open with `a`, one `write` per line). Validates the state names.
+
+### scripts/record_fix.py
+`python3 record_fix.py --report PATH --declined PATH --review REVIEW.json --round K --fix JSON`
+- `--fix` = the fixer's result `{head, commits, fixed, declined, tests, questions}`. Appends one
+  `- <title> (<severity>, <loc>) · reason: <reason>` line per declined finding to `--declined`,
+  then the `## Fix round K` section and its `### Question:` blocks to `--report`. Exit 0 written
+  (or `already recorded` when the report already ends with that section), 1 refused with nothing
+  written.
+
+### scripts/resume_run.py
+`python3 resume_run.py RUN_DIR overrule|rule|args|launched …`
+- `args [--settings JSON]` prints the Workflow args (stores the settings in run.json `settings`);
+  `launched --run-id ID --script PATH` records the launch; `overrule` and `rule` append the
+  declined lines and record `done --ruled` when nothing critical or high stays open. Every
+  refusal exits 1 and writes nothing. When to run each: SKILL.md (step 4, Stop rules, Rulings).
 
 ### scripts/codex_review.py
 `python3 codex_review.py --check` → prints `ready` or `unavailable: <why>`; exit 0 / 1.
@@ -380,7 +400,9 @@ Atomic append (open with `a`, one `write` per line). Validates the state names.
 
 ### workflow/execute_plan.js (Workflow script; plain JS, no file access)
 `export const meta = {name: 'execute-plan', description: …, phases: [{title:'Tasks'},{title:'Final review'}]}`.
-`args` = the run.json object plus `{skill_dir, max_fix_rounds (default 2), done: [task numbers already done]}`.
+`args` = the one JSON line `resume_run.py RUN_DIR args` prints: the run.json object plus its
+stored settings (`max_fix_rounds` (default 2), the efforts, `codex_model`, `python`, `page`),
+`skill_dir` and `done` (task numbers already done).
 For each task in plan order that is not in `done`, sequentially:
 1. **Implement:** an agent reads `prompts/implementer.md`, then its brief, and follows them.
    Schema `{status: DONE|DONE_WITH_CONCERNS|BLOCKED, base, head, commits[], tests, deviations[], concerns[], questions[]}`
@@ -395,8 +417,9 @@ For each task in plan order that is not in `done`, sequentially:
    Schema `{verdict, counts:{critical,high,medium,low}, path, recorded, summary}`.
 3. **Fix loop:** while the verdict is needs-attention, critical+high+medium > 0 and k <
    max_fix_rounds, a fixer agent reads `prompts/fixer.md`, the findings, the brief and the
-   report. It fixes, commits, and may decline a finding with a reason (written to
-   `reviews/task-N-declined.md`). Simplest fix first: refuse, fail loudly or allow less
+   report. It fixes, commits, and may decline a finding with a reason. The workflow then writes the
+   round's records from the fixer's result with `record_fix.py` (`Task N · fix K · record`);
+   records not written fail the task (`plan_execute/references/review.md`, The loop per task). Simplest fix first: refuse, fail loudly or allow less
    before a new lock, retry, rollback, recovery or fallback; one the task does not name is
    declined as a plan defect, and a loud rerunnable failure the task does not name may be
    declined. A `plan defect` decline is also a question. Records `fixing` round k. A task
@@ -405,7 +428,8 @@ For each task in plan order that is not in `done`, sequentially:
 4. **Record:** an agent (effort low) appends the final state with `--tests`. The end states
    (`done`, `failed`, `question`) and their notes: `plan_execute/references/review.md` (The loop per task, end states).
 After all tasks: a **final review** with `--plan`, scope = whole branch from `base`. Record
-`final_review`. If needs-attention with critical/high/medium, one fix round and one re-review.
+`final_review`. If needs-attention with critical/high/medium, one fix round (its records
+written by `record_fix.py`, `Final fix · record`) and one re-review.
 Record `run_done`.
 Return `{tasks:[{n,state,commits,verdict,counts,rounds}], final:{verdict,counts}, stopped_at, questions:[{task,from,title,task_text,gap,options,recommend}]}`
 (final-review questions have `task: null`).
@@ -420,11 +444,9 @@ path; never `git add -A` / `.`, never images, never secrets.
    start, review, fix round, question, final review, run end). On each event, re-render with `--progress`, republish the plan page to its URL, and post one
    status line. The Monitor runs only when the Workflow cannot publish the page; otherwise the
    Workflow refreshes and publishes it itself (`args.page`): `plan_execute/references/review.md` (Page).
-4. Launch the Workflow with `scriptPath = <skill_dir>/workflow/execute_plan.js` and args (with
-   `page`, SKILL.md step 4). Store
-   its run id in run.json (`workflow_run_id`). After an interruption in the same session, resume
-   with `resumeFromRunId`. In a new session, run prepare_run again (it reports the done tasks)
-   and launch fresh with `done` filled in.
+4. Launch the Workflow with args from `resume_run.py RUN_DIR args`, record the launch with
+   `resume_run.py RUN_DIR launched`, and resume or relaunch: SKILL.md step 4. Overrules and
+   rulings go through `resume_run.py`: SKILL.md (Stop rules, Rulings).
 5. When the Workflow ends: report per task, the final verdict, and the open findings.
 6. Retro (references/retro.md): write `<plans>/<stem>.retro.md` (per task: state, commits, fix
    rounds, findings fixed / declined / left open, deviations from reports, `plan:` findings).

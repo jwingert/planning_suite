@@ -100,7 +100,7 @@ attempts' files stay):
 | `task-N[-a<attempt>]-r1.json` | first review of Task N |
 | `task-N[-a<attempt>]-r<k+1>.json` | re-review after fix round k (none after a round with no commits) |
 | `OUT.json.raw.txt` | only when Codex ran and gave no parseable result |
-| `task-N-declined.md` | fixer, a user overruling, or a ruling: declined findings with reasons; passed to every review of Task N |
+| `task-N-declined.md` | the workflow's `record_fix.py` (fixer declines) and `resume_run.py` (overrules, rulings): declined findings with reasons; passed to every review of Task N |
 | `final[-a<attempt>]-r1.json`, `-r2.json`, `final-declined.md` | the whole-branch review and its one fix round |
 
 The final fix round's report is `RUN_DIR/reports/final.md`.
@@ -115,7 +115,10 @@ is not recorded is retried once, then counts as no review result.
 1. Review 1 of the commits since the task base.
 2. While the verdict is `needs-attention`, critical + high + medium > 0, and fix rounds <
    `max_fix_rounds` (default 2): the fixer addresses the findings (or declines them with a
-   reason citing the task text or code) and runs only the tests that cover its fixes; a fix
+   reason citing the task text or code) and runs only the tests that cover its fixes. The
+   workflow then writes the round's records from the fixer's result (`Task N · fix K · record`,
+   `scripts/record_fix.py`: the report's `## Fix round K` section, question blocks and declined
+   lines); records not written fail the task with no re-review. A fix
    round with commits gets a re-review. A fix round with no commits ends the loop: the last
    review stands and no re-review runs.
 3. Suite gate: a task with fix rounds whose last review would end it `done` runs the full test
@@ -135,6 +138,7 @@ is not recorded is retried once, then counts as no review result.
 | critical or high left (fix rounds used up, or a fix round with no commits) | failed | `open: …`; the run stops (`run_stopped`) |
 | no review result (Codex and Claude both gave none, or none was recorded) | failed | `no review result`; the run stops |
 | the fixer gave no result | failed | `fixer gave no result in round K`; the run stops |
+| the fix round's records were not written | failed | `fix round K records not written`; the run stops |
 | the re-review after a fix gave no result | failed | `no review result after fix round K`; the run stops |
 | the suite gate failed | failed | `suite failed after fix rounds: <result line>`; the run stops |
 
@@ -146,8 +150,8 @@ A blocked or failed task keeps its state; its questions still come back in the r
 After the last task: one review with `--plan` over the whole branch from the run's base
 (`final_review` event). If it needs attention with critical, high or medium findings: one fix
 round and one re-review. Then `run_done` with the note `final: <verdict> · open c/h/m/l`
-(`· before the fix` when the fixer or the re-review gave no result, so the counts are the
-first review's). Open final findings go to the user; they are not fixed further automatically.
+(`· before the fix` when the fixer or the re-review gave no result, or the fix records
+(`Final fix · record`) were not written, so the counts are the first review's). Open final findings go to the user; they are not fixed further automatically.
 
 ## Page
 
