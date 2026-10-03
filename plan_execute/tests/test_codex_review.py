@@ -248,7 +248,7 @@ def test_fixer_prompt_turns_a_plan_defect_decline_into_a_question():
              "`questions`",
              "is also a question",
              "Finish every other finding first",
-             "- question: <finding title>",
+             "The workflow writes your `## Fix round K` section, question blocks and declined lines",
              "`plan defect: needs <mechanism>; left for the user`",
              "`plan defect: needs <what>; left for the user`",
              "`plan defect: <what>; left for the user`")
