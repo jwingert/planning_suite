@@ -22,6 +22,8 @@ commit is still on the branch and whose dependencies are carried over too. The f
 that runs again keeps its recorded base when it had not finished. run.json `settings` and
 reviews/final-declined.md carry over too.
 
+`**Needs:**` lines of the tasks still to run are printed under `needs (…):`, one per line.
+
 --questions-to names who rules on the questions a run returns; the mode is stored as run.json
 `questions_to` (default `orchestrator`). A resume without the flag keeps the stored mode; a
 carry-over inherits it.
@@ -50,6 +52,8 @@ TASKS_HEAD = "## Tasks in this plan"
 GOAL_RULE = ("The Goal is delivered by all tasks together. Review this task against its brief; "
              "a `plan:` finding must name a gap that no listed task covers.")
 QUESTIONS_TO = ("orchestrator", "user")
+RE_NEEDS = re.compile(r"^\*\*Needs:\*\*[ \t]*(\S.*)$", re.M)
+NEEDS_HEAD = "needs (ask the user to allow each before the launch):"
 
 
 class RunError(Exception):
@@ -162,6 +166,17 @@ def write_briefs(scripts: Path, plan: Path, run_dir: Path, tasks: list) -> None:
         if proc.returncode != 0 or not dest.is_file():
             raise RunError("task_brief.py could not extract Task %d: %s"
                            % (t["n"], proc.stderr.strip() or proc.stdout.strip()))
+
+
+def needs_lines(run_dir: Path, tasks: list) -> list:
+    """One `  Task N: <text>` line per `**Needs:**` line of the task briefs (fenced lines too:
+    a brief is short, and a false line costs one question), under NEEDS_HEAD; [] when none."""
+    rows = []
+    for t in tasks:
+        brief = run_dir / "briefs" / ("task-%d.md" % t["n"])
+        text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
+        rows += ["  Task %d: %s" % (t["n"], m.strip()) for m in RE_NEEDS.findall(text)]
+    return [NEEDS_HEAD] + rows if rows else []
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -482,6 +497,7 @@ def prepare(plan_arg, repo_arg=None, base_arg=None, carry=False, questions_to=No
 
     if branch in ("main", "master"):
         info.append("warning: on %s; run here only with the user's consent" % branch)
+    info += needs_lines(run_dir, [t for t in run["tasks"] if t["n"] not in summ["done"]])
 
     summary = "%d tasks · %d done · reviewer %s · branch %s · base %s · questions to %s · test: %s" % (
         len(run["tasks"]), len(summ["done"]), run["reviewer"], run["branch"], run["base"][:7],

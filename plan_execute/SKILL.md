@@ -65,6 +65,10 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
      named) and ask the user to commit them or set them aside, or use a worktree (step 1).
    - The user asks to rule questions themselves → add `--questions-to user`; run.json
      `questions_to` keeps the mode for every resume and carry-over.
+   - `needs (…):` lists the `**Needs:**` lines of the tasks still to run (downloads, installs,
+     network, GPU, programs, permissions). Ask the user once, before step 4, to allow them all
+     (AskUserQuestion); do what the user allows now when it can be done from this session
+     (a download, an install), so no task stops on it. A refused item → do not launch.
    - `reviewer: claude` means Codex is not ready; say so in one line (`/codex:setup` fixes it;
      every prepare checks again).
 

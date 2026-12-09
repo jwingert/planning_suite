@@ -383,6 +383,35 @@ def test_modify_of_a_file_a_later_task_creates_is_an_error(tmp_path):
     assert [x.text for x in errs(m, "modify-missing")] == ["widgets/later.py"]
 
 
+def test_test_command_files_are_in_the_repo_or_guarded(tmp_path):
+    cmd = "- Test command: `python -m pytest tests -q`"
+    repo_files = ["widgets/__init__.py", "widgets/render.py", "widgets/engine.py"]
+    _repo_with(tmp_path, repo_files)
+
+    def rule(command):
+        txt = mutate(cmd, "- Test command: `%s`" % command)
+        m = rp.build(txt, str(tmp_path / "good.md"), "good.md", str(tmp_path))
+        return [(x.line, x.text, x.message) for x in errs(m, "test-command-file")], txt
+
+    # folders, flags and absolute, home or variable paths are not checked
+    assert rule("/opt/env/bin/python3.9 -m pytest tests -q && ~/bin/x.sh && $HOME/a/b.py")[0] == []
+    # a file in the repository
+    assert rule("python -m pytest widgets/render.py -q")[0] == []
+    # a file no task creates
+    got, txt = rule("python -m pytest tests -q && python ./tools/check.py")
+    assert [(ln, p) for ln, p, _ in got] == [(line_of(txt, "- Test command:"), "tools/check.py")]
+    assert "no task creates" in got[0][2]
+    # a file the first task creates: the suite never runs before it
+    assert rule("python tests/test_cache.py::test_a")[0] == []
+    # a file a later task creates: an error until the command guards it
+    got, txt = rule("python tests/test_keys.py::test_a")
+    assert [p for _, p, _ in got] == ["tests/test_keys.py"] and "Task 2" in got[0][2] and "guard it" in got[0][2]
+    assert rule("{ [ ! -e tests/test_keys.py ] || python tests/test_keys.py; }")[0] == []
+    assert rule("{ [ ! -e tests/test_keys.pyc ] || python tests/test_keys.py; }")[0] != []
+    # no repository behind the plan: nothing to check against
+    assert errs(build(mutate(cmd, "- Test command: `python tools/check.py`")), "test-command-file") == []
+
+
 # --------------------------------------------------------------------------- decisions with no real choice
 
 def test_no_choice_decisions_are_quiet_and_not_counted(tmp_path):

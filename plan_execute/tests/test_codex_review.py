@@ -795,7 +795,8 @@ def test_gap_review_sections_reach_the_prompt(gctx):
     checklist = text[text.index("## Checklist"):text.index("## Output")].rstrip()
     output = text[text.index("## Output"):text.index("## After the check")].rstrip()
     assert prompt.startswith(frame + "\n\n" + checklist + "\n\n" + output + "\n\n")
-    assert "   does, or that it may fail loudly for a rerun." in checklist
+    assert "   clears it, or that it may fail loudly for a rerun." in checklist
+    assert "\n12. A task that downloads, installs" in checklist
     assert "  the gap needs new behavior" in output
     assert "Decisions file:\n" + LEAN_DECISIONS.read_text(encoding="utf-8") in prompt
     assert "Plan:\n" in prompt and "### Task 1" in prompt
@@ -810,7 +811,7 @@ def test_gap_review_output_names_every_key():
     for prefix in ("reading:", "leave out:", "add:"):
         assert prefix in output, prefix
     checklist = codex_review.md_sections(text, ("Checklist",))
-    assert len([ln for ln in checklist if re.match(r"\d+\. ", ln)]) == 9
+    assert len([ln for ln in checklist if re.match(r"\d+\. ", ln)]) == 12
     assert "--gaps" in "\n".join(codex_review.md_sections(text, ("Run it",)))
 
 

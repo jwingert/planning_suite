@@ -34,6 +34,7 @@ import hashlib
 import html
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -149,6 +150,9 @@ RE_FILE_ANY = re.compile(r"^\s*%%\s*file\b")
 RE_FLOW_HEAD = re.compile(r"^\s*(flowchart|graph)\b\s*([A-Za-z]{2})?\s*;?\s*$", re.I)
 RE_TASK_TAIL = core.RE_TRAILING_TASKS
 # the plan's own checks
+# a repo-relative file in a command: at least one folder, an extension; not part of an absolute,
+# home or variable path
+RE_CMD_FILE = re.compile(r"(?<![\w./$~{}-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w*)")
 RE_TEST_CMD = re.compile(r"\bTest command\b\s*:?\s*(?:\*\*)?\s*:?\s*`([^`\n]+)`", re.I)   # as plan_execute reads it
 RE_ITEM_ID = re.compile(r"^([DAN]\d+)[ \t]+(?=\S)")
 RE_PIN = re.compile(r"Pinned by `(test_\w+)` in Task (\d+)\.?\s*$")
@@ -1730,6 +1734,30 @@ def lint_plan_checks(plan: "core.Plan", view: View, clean: List[str], outside: L
                     err(f.line, "modify-missing", "Modify / Delete names a file that is not in the "
                         "repository and no earlier task creates", pth)
             made.update((f.final or f.path).strip() for f in t.files)
+    # the test command: each repo-relative file it names is in the repository, or the first task
+    # creates it, or a later task creates it and the command guards it (the suite runs after
+    # every task, so also before that one)
+    if known is not None and cmds:
+        creators: Dict[str, int] = {}
+        for t in plan.tasks:
+            for f in t.files:
+                creators.setdefault(posixpath.normpath((f.final or f.path).strip()), t.n)
+        cmd_line = next((i for i in gc_lines if RE_TEST_CMD.search(clean[i])), gc[0] if gc else 0)
+        seen: set = set()
+        for raw in RE_CMD_FILE.findall(cmds[0]):
+            pth = posixpath.normpath(raw)
+            if pth in seen or pth in known or pth.startswith(".."):
+                continue
+            seen.add(pth)
+            if plan.tasks and creators.get(pth) == plan.tasks[0].n:
+                continue
+            if pth not in creators:
+                err(cmd_line, "test-command-file", "the test command names a file that is not in "
+                    "the repository and no task creates", pth)
+            elif not re.search(r"-[ef]\s+[\"']?(?:\./)?%s(?![\w./-])" % re.escape(pth), cmds[0]):
+                err(cmd_line, "test-command-file", "the test command names a file Task %d creates, "
+                    "so it fails after each earlier task: guard it, `{ [ ! -e %s ] || <command>; }`"
+                    % (creators[pth], pth), pth)
     # the decisions file
     if dec is None or not dec.ref:
         err(dec.header_line if dec else 0, "decisions-missing", "no `**Decisions:**` line in the plan header", "")

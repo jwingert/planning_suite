@@ -138,6 +138,31 @@ def test_lint_failure_exits_1(repo, plan):
     assert not (repo / ".git" / "plan_runs").exists()
 
 
+def test_needs_lines_of_the_tasks_still_to_run_are_printed(repo, plan):
+    text = plan.read_text()
+    why = "**Why:**"
+    first = text.index(why, text.index("### Task 1"))
+    second = text.index(why, text.index("### Task 2"))
+    text = (text[:second] + "**Needs:** a GPU\n" + text[second:])
+    text = text[:first] + "**Needs:** download `x` 1.2 (3 MB) from example.org; network\n" + text[first:]
+    plan.write_text(text)
+    res = prep(plan, repo)
+    assert res.returncode == 0, res.stderr
+    lines = res.stdout.splitlines()
+    k = lines.index(prepare_run.NEEDS_HEAD)
+    assert lines[k + 1:k + 3] == ["  Task 1: download `x` 1.2 (3 MB) from example.org; network",
+                                  "  Task 2: a GPU"]
+    # a done task's needs are not asked again
+    progress_add(run_dir_of(repo), "--task", "1", "--state", "done", "--ruled")
+    lines = prep(plan, repo).stdout.splitlines()
+    assert lines[lines.index(prepare_run.NEEDS_HEAD) + 1:] == ["  Task 2: a GPU"]
+
+
+def test_no_needs_lines_prints_no_needs_head(repo, plan):
+    res = prep(plan, repo)
+    assert res.returncode == 0 and prepare_run.NEEDS_HEAD not in res.stdout
+
+
 NO_TEST_COMMAND = "- Test command: `python -m pytest tests -q`\n"
 
 

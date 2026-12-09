@@ -16,7 +16,8 @@ python3 <skill>/../plan_execute/scripts/codex_review.py --gaps --repo REPO --pla
 ## Checklist
 
 1. Each file, record or state a task writes: what a missing, malformed or concurrent input
-   does, or that it may fail loudly for a rerun.
+   does, and what a writer killed part-way leaves behind (a temp file, a half record) and who
+   clears it, or that it may fail loudly for a rerun.
 2. A refusal, check, option, lock, retry, rollback, fallback or way of reading files a task
    needs but does not state.
 3. Each parsed input: what a malformed value (wrong type, negative, path-like) does in every
@@ -29,6 +30,17 @@ python3 <skill>/../plan_execute/scripts/codex_review.py --gaps --repo REPO --pla
 8. A value saved with no reader, or read with no writer.
 9. A doc that restates another task's rule in other words, or promises more than the code
    checks.
+10. Each program, package or service outside the repository that a task calls: the plan or its
+    decisions file shows the asserted call was run while planning (the version, the exact flag
+    or file form, and once on a deliberately wrong input). An Assumption about it that reads
+    `check: unchecked` is a `decision` finding: run the call now, or make it the plan's first
+    task.
+11. A decision that widens which inputs take a path (a new kind of file, record or caller):
+    what the added inputs did before, and that each failure branch of the new path (tool
+    missing, tool failed, worse result) still does it.
+12. A task that downloads, installs, uses the network or a GPU, or needs a program that is not
+    in the repository's env, with no `**Needs:**` line. A file the test command names that is
+    not in the repository until a task after the first creates it, with no guard in the command.
 
 ## Output
 

@@ -72,6 +72,10 @@ In this order:
   once on the base commit: it passes there in the executor's shell, except failures listed as
   pre-existing, each in its own constraint line. Pin the interpreter (full path or env
   activation) and use the same interpreter in every Done-when command.
+- A file the test command names is in the repository at the base, or the first task creates
+  it (`test-command-file`). A file a later task creates is guarded, so the command passes
+  after each earlier task:
+  `{ [ ! -e tests/test_new.py ] || python tests/test_new.py; }`.
 
 ## 4. Review Focus
 
@@ -301,6 +305,7 @@ underline that opens the definition.
 | `**Depends on:**` | required: `none`, or every earlier task whose output this one uses. The page draws the transitive reduction |
 | `**Patches:**` | when this task edits a file an earlier task created or edited: ``Task N · `path` · what changes``, several separated by `;`. Name at least the latest earlier task that listed the file |
 | `**Behavior changes:**` | when behaviour visible to users or other code changes: `subject: old → new`, each side ≤ 6 words, several separated by `;`. Subject starts `!` when existing callers break (row turns red) |
+| `**Needs:**` | when the task needs something the executor cannot take without the user: a download or install (name, version, source, size), network access, a GPU, a program outside the repo's env, a permission. One line, items separated by `;`. plan_execute shows every Needs line and asks the user once before the run starts |
 | `**Files:**` | every file the task touches, one per line, repo-relative, backticked: `Create:` `Modify:` `Delete:` `Test:`. A move: `Delete:` the old path, `Create:` the new one, and a Do step `git mv <old> <new>`. `task_brief --list --json` reports a `Move:` / `Rename:` line as kind `move` and an entry with no kind as `other` |
 | `**Interfaces:**` | required when the task produces or consumes something another task uses. `- Produces: <signature>`, one signature per line; `- Consumes: <signature> (Task N)` (lint also accepts `(from Task N)`), where the signature equals one of Task N's `Produces:` lines character for character (`interface-mismatch`) |
 | `**Do:**` | numbered imperative steps. Exact values verbatim: names, numbers, strings, columns, paths |
@@ -382,7 +387,7 @@ error.
 |---|---|
 | Plan View | `no-plan-view` `unknown-section` `stray-text` `headline-missing` `headline-length` `asked-missing` `asked-length` |
 | Decisions file | `decisions-missing` (no `**Decisions:**` line, or no file at that path from the repo root, the root of the repo the plan sits in, or the plan's folder) `asked-mismatch` `id-mismatch` `open-items` (a `- ` item under `## Open` without `· deferred:` and at least one word after it; prose under `## Open` is not read) `overrule-hidden` `added-hidden` `default-hidden` `marker-unfounded` (section 5, Decisions) |
-| Constraints and focus | `test-command-missing` `outside-scope` `focus-unpinned` `modify-missing` (a `Modify:` or `Delete:` file that is neither in the repository nor created by an earlier task; checked only when the plan sits in a repository: plain `--lint` checks the working tree, untracked files count; with `--base REV`, the commit) |
+| Constraints and focus | `test-command-missing` `test-command-file` (a repo-relative file the test command names that is not in the repository: no task creates it, or a task after the first creates it and the command has no `[ ! -e <path> ]` guard; checked like `modify-missing`) `outside-scope` `focus-unpinned` `modify-missing` (a `Modify:` or `Delete:` file that is neither in the repository nor created by an earlier task; checked only when the plan sits in a repository: plain `--lint` checks the working tree, untracked files count; with `--base REV`, the commit) |
 | Phases | `phases-missing` `phases-count` `phase-format` `phase-name-length` `phase-unknown-task` `phase-duplicate` `phase-coverage` `phase-order` |
 | Captions | `diagram-missing` `caption-missing` `caption-side` `caption-task` `caption-unknown-task` `caption-length` |
 | Nodes and ids | `subgraph-label-length` `id-prefix` `id-duplicate` `node-label-missing` `node-label-quote` `node-label-length` |
