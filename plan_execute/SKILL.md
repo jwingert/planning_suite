@@ -105,14 +105,23 @@ Constraints and task list), `reports/task-N.md`, `reports/final.md` (the final f
      list in ~/.claude/settings.json holds the exact string "Artifact"; false when the file,
      key or entry is missing or unreadable>}`. The workflow writes only those two files, so it
      never races the main session's PAGE. How it refreshes: `references/review.md` (Page).
-   - Optional settings: `codex_model` (passed to Codex as `--model`), `python` (default
-     `python3`).
-   - Optional efforts (`low` … `max`; unset = the agent default): `executor_effort`
-     (implementers, fixers), `review_effort` (task reviews), `final_review_effort` (whole-branch
-     review). A review effort reaches both the Claude reviewer and Codex (`--effort`; `max` →
-     `xhigh`, Codex's top tier). Codex needs a companion whose review command takes `--effort`,
-     or a `~/.codex/config.toml` that already sets that effort; otherwise that review falls back
-     to the Claude reviewer at the same effort.
+   - Optional settings: `python` (default `python3`).
+   - **Models follow their family, never a version** (user, 2026-12-21), so a new release is
+     used without an edit here. Pass none of these unless the user asks for another model:
+     - implementers and fixers: `executor_model` (default `opus`, the newest Opus) at
+       `executor_effort` (default `medium`);
+     - reviews: Codex first, on the model of `~/.codex/config.toml` (keep a family name there,
+       such as `gpt-6-astra`; `codex_model` passes another as `--model`);
+     - when Codex gives no review, or the reviewer is `claude`: the Claude reviewer on
+       `reviewer_model` (default `opus`) at `claude_review_effort` (default `max`).
+     A model setting takes a family name (`opus`, `sonnet`), a full id (pins one version) or
+     `session` (the session's own model). Never write a version number into a default.
+   - Optional efforts (`low` … `max`): `review_effort` (task reviews), `final_review_effort`
+     (whole-branch review). They reach Codex (`--effort`; `max` → `xhigh`, Codex's top tier;
+     unset = the Codex config) and, when `claude_review_effort` is unset, the Claude reviewer.
+     Codex needs a companion whose review command takes `--effort`, or a
+     `~/.codex/config.toml` that already sets that effort; otherwise that review falls back to
+     the Claude reviewer.
    - The result names the saved script path and the run id: run
      `python3 SKILL/scripts/resume_run.py RUN_DIR launched --run-id <id> --script <path>`.
    - **Resume.** Interrupted in this session:
@@ -163,7 +172,7 @@ For each task in plan order not in `done`:
 2. **Review** the commits since the task base: a low-effort agent runs `codex_review.py …
    --brief --context` into `reviews/task-N-r<k>.json` (`task-N-a<attempt>-r<k>.json` from
    attempt 2). When Codex gives no review, or the reviewer is `claude`, a separate Claude
-   reviewer at the default effort follows `prompts/reviewer.md`. Records `review`. Both check
+   reviewer (newest Opus, effort `max` unless set) follows `prompts/reviewer.md`. Records `review`. Both check
    one rubric: spec and exact values, listed tests and whether they would catch a wrong
    implementation, callers, named inputs, scope, written conventions, quality and docs with a
    concrete cost; uncommitted changes at review are a high finding.

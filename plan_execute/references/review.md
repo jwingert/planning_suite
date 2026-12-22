@@ -12,8 +12,10 @@ when you rerun a review by hand. `SKILL` = the plan_execute folder; `RUN_DIR` = 
   `codex_review.py --check` prints `ready`, and checks again on every prepare. `--check` runs
   the companion's setup on a private broker (below), so a busy `/codex` broker does not make
   Codex unavailable.
-- **Claude** (`reviewer: "claude"`, or Codex gave no review): a separate agent at the default
-  effort follows `prompts/reviewer.md` and writes the same JSON shape itself; retried once.
+- **Claude** (`reviewer: "claude"`, or Codex gave no review): a separate agent on
+  `reviewer_model` (default `opus`, the newest Opus) at `claude_review_effort` (else the review
+  effort of its scope, else `max`) follows `prompts/reviewer.md` and writes the same JSON shape
+  itself; retried once.
 
 ```
 python3 SKILL/scripts/codex_review.py --check
@@ -59,7 +61,8 @@ The companion is `$CODEX_COMPANION`, else the newest
 `<config>/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs`, where `<config>` is
 `$CLAUDE_CONFIG_DIR` when it is set and holds one, else `~/.claude`. The Codex model and
 reasoning effort come from `~/.codex/config.toml` unless `--model` is given (Workflow arg
-`codex_model`).
+`codex_model`). Keep a model family in that file (`gpt-6-astra`), not a version, so reviews move
+to each new release of the family.
 
 ## Review JSON
 

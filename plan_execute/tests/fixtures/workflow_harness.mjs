@@ -1,6 +1,6 @@
 // Runs workflow/execute_plan.js with stubbed agent()/parallel()/phase()/log()/args and prints
 // what happened as JSON: {meta, phases, calls, logs, result, error}. Each call records its
-// label, phase, effort, schema (the property names), schema_full (the whole schema) and prompt.
+// label, phase, effort, model, schema (the property names), schema_full (the whole schema) and prompt.
 //   node workflow_harness.mjs SCRIPT SCENARIO.json
 // SCENARIO: {"args": {...}, "responses": {"<agent label>": <object> | null | [<per call>...]}}
 // Labels without a response get a default: implement → DONE, review → approve (with
@@ -47,7 +47,7 @@ const seen = {};
 
 async function agent(prompt, opts = {}) {
   const label = opts.label || "?";
-  calls.push({label, phase: opts.phase ?? current, effort: opts.effort ?? null,
+  calls.push({label, phase: opts.phase ?? current, effort: opts.effort ?? null, model: opts.model ?? null,
               schema: opts.schema ? Object.keys(opts.schema.properties) : null,
               schema_full: opts.schema ?? null, prompt});
   const r = scen.responses || {};

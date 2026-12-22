@@ -9,11 +9,18 @@ export const meta = {
 }
 
 // args = run.json + { skill_dir, max_fix_rounds (default 2), done: [task numbers already done] }
-// Optional: python (default 'python3'), codex_model (passed to codex_review.py --model).
-// Optional efforts, each one of 'low', 'medium', 'high', 'xhigh', 'max' (unset = the agent default):
-// executor_effort (implementers and fixers), review_effort (task reviews), final_review_effort (the
-// whole-branch review). A review effort goes to the Claude reviewer and to Codex (`--effort`; Codex's
-// top tier is 'xhigh', so 'max' becomes 'xhigh'); the Codex relay agent itself stays at 'low'.
+// Optional: python (default 'python3'), codex_model (passed to codex_review.py --model; unset = the
+// model of ~/.codex/config.toml, which should name a model family, not a version).
+// Models are family names, so a run takes the newest model of the family and never falls behind:
+// executor_model (implementers and fixers, default 'opus'), reviewer_model (the Claude reviewer,
+// default 'opus'). A full model id pins one version; 'session' = the session's own model.
+// Efforts, each one of 'low', 'medium', 'high', 'xhigh', 'max': executor_effort (implementers and
+// fixers, default 'medium'); review_effort (task reviews) and final_review_effort (the whole-branch
+// review) go to Codex (`--effort`; Codex's top tier is 'xhigh', so 'max' becomes 'xhigh'; unset = the
+// Codex config) and to the Claude reviewer; claude_review_effort sets the Claude reviewer alone.
+// The Claude reviewer, which reviews when Codex gives no review or is not the reviewer, runs at
+// claude_review_effort, else the review effort of its scope, else 'max'. The Codex relay agent and
+// the record, suite and page agents stay at 'low' on the session's model.
 // run.json's `attempt` (1 + the run's stops so far) keeps review files of earlier attempts.
 // Optional: page = {cmd, file, url, publish}: cmd = the render command, file = the page it writes,
 // url = the plan page, publish = also publish to url. With it, a low-effort agent re-renders (and
@@ -49,10 +56,21 @@ function effortArg(name) {
   if (!EFFORTS.includes(v)) throw new Error('execute-plan: args.' + name + ' must be one of ' + EFFORTS.join(', '))
   return v
 }
-const EXEC_EFFORT = effortArg('executor_effort')
+function modelArg(name, fallback) {
+  const v = A[name]
+  if (v === undefined || v === null) return fallback
+  if (!filled(v)) throw new Error('execute-plan: args.' + name + " must be a model family, a model id or 'session'")
+  return v.trim() === 'session' ? null : v.trim()
+}
+const EXEC_MODEL = modelArg('executor_model', 'opus')
+const REVIEWER_MODEL = modelArg('reviewer_model', 'opus')
+const EXEC_EFFORT = effortArg('executor_effort') || 'medium'
 const REVIEW_EFFORT = effortArg('review_effort')
 const FINAL_REVIEW_EFFORT = effortArg('final_review_effort')
+const CLAUDE_REVIEW_EFFORT = effortArg('claude_review_effort')
 const withEffort = (opts, e) => (e ? { ...opts, effort: e } : opts)
+const withModel = (opts, m) => (m ? { ...opts, model: m } : opts)
+const asExecutor = (opts) => withModel(withEffort(opts, EXEC_EFFORT), EXEC_MODEL)
 const codexEffort = (e) => (e === 'max' ? 'xhigh' : e)
 const CODEX_TIMEOUT = 480 // seconds; codex_review.py gives up before the Bash tool's 600 s cap
 const ATTEMPT = Number.isInteger(A.attempt) && A.attempt > 1 ? A.attempt : 1
@@ -457,8 +475,9 @@ function planDefects(fx, qs, n) {
   }
 }
 
-// Codex (a low-effort relay) first when it is the reviewer; the Claude reviewer, at the default
-// effort, when Codex gives no review or is not the reviewer. null = no review after one retry.
+// Codex (a low-effort relay) first when it is the reviewer; the Claude reviewer (reviewer_model, at
+// claude_review_effort, else the scope's review effort, else 'max') when Codex gives no review or is
+// not the reviewer. null = no review after one retry.
 async function runReview(scope, k, base, head, ph, label) {
   const out = reviewBits(scope, k, base, head).out
   let name = label
@@ -471,7 +490,8 @@ async function runReview(scope, k, base, head, ph, label) {
     log(label + ': Codex gave no review; the Claude reviewer takes over')
     name = label + ' (claude)'
   }
-  const opts = withEffort({ label: name, phase: ph, schema: REVIEW_SCHEMA }, reviewBits(scope, k, base, head).effort)
+  const opts = withModel(withEffort({ label: name, phase: ph, schema: REVIEW_SCHEMA },
+    CLAUDE_REVIEW_EFFORT || reviewBits(scope, k, base, head).effort || 'max'), REVIEWER_MODEL)
   let rv = await agent(claudePrompt(scope, k, base, head), opts)
   if (!validReview(rv)) rv = await agent(claudePrompt(scope, k, base, head), { ...opts, label: name + ' (retry)' })
   refresh()
@@ -510,7 +530,7 @@ for (const t of A.tasks) {
   const late = (t.depends || []).filter((d) => !DONE.has(d) && !results.some((r) => r.n === d && r.state === 'done'))
   if (late.length) log('Task ' + t.n + ' depends on Task ' + late.join(', Task ') + ', which is not done')
 
-  const impl = await agent(implementPrompt(t), withEffort({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }, EXEC_EFFORT))
+  const impl = await agent(implementPrompt(t), asExecutor({ label: 'Task ' + t.n + ' · implement', phase: 'Tasks', schema: IMPL_SCHEMA }))
   refresh()
   const qs = []
   qs.push(...asked(impl && impl.questions, 'implementer', t.n))
@@ -537,9 +557,9 @@ for (const t of A.tasks) {
 
   while (rv && rv.verdict === 'needs-attention' && blocking(rv.counts) > 0 && round < MAX_FIX) {
     round += 1
-    const fx = await agent(fixPrompt({ kind: 'task', task: t }, round, rv.path, base), withEffort({
+    const fx = await agent(fixPrompt({ kind: 'task', task: t }, round, rv.path, base), asExecutor({
       label: 'Task ' + t.n + ' · fix ' + round, phase: 'Tasks', schema: FIX_SCHEMA,
-    }, EXEC_EFFORT))
+    }))
     refresh()
     if (!fx) {
       // The fixer may have committed before it failed: nothing after the last review is trusted.
@@ -628,7 +648,7 @@ let finalRounds = 0
 let stale = null
 if (finalRv && finalRv.verdict === 'needs-attention' && blocking(finalRv.counts) > 0) {
   finalRounds = 1
-  const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), withEffort({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }, EXEC_EFFORT))
+  const fx = await agent(fixPrompt(FINAL, 1, finalRv.path, A.base), asExecutor({ label: 'Final fix', phase: 'Final review', schema: FIX_SCHEMA }))
   refresh()
   if (fx) {
     const fq = asked(fx.questions, 'fixer', null)

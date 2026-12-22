@@ -34,7 +34,7 @@ import record_fix  # noqa: E402
 
 OVERRULED = "overruled by user"
 SETTING_KEYS = ("max_fix_rounds", "executor_effort", "review_effort", "final_review_effort",
-                "codex_model", "python", "page")
+                "claude_review_effort", "executor_model", "reviewer_model", "codex_model", "python", "page")
 RE_REVIEW = re.compile(r"^task-(\d+)(?:-a(\d+))?-r(\d+)\.json$")
 
 

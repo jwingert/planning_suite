@@ -209,7 +209,34 @@ def test_claude_fallback_reviews_run_at_the_review_efforts(tmp_path):
     by = {c["label"]: c for c in out["calls"]}
     assert by["Task 1 · review 1 (claude)"]["effort"] == "high"
     assert by["Final review 1 (claude)"]["effort"] == "max"
-    assert by["Task 2 · implement"]["effort"] is None
+    assert by["Task 2 · implement"]["effort"] == "medium"
+
+
+def test_default_models_are_families_and_efforts_follow_the_roles(tmp_path):
+    out = simulate(tmp_path, responses={"Task 1 · review 1": review(m=1), "Final review 1": {"codex_ok": False}})
+    by = {c["label"]: c for c in out["calls"]}
+    for label in ("Task 1 · implement", "Task 1 · fix 1"):
+        assert (by[label]["model"], by[label]["effort"]) == ("opus", "medium")
+    assert (by["Final review 1 (claude)"]["model"], by["Final review 1 (claude)"]["effort"]) == ("opus", "max")
+    relay = by["Task 1 · review 1"]            # Codex: its own configured model, no pinned version
+    assert relay["model"] is None and relay["effort"] == "low" and "--model" not in relay["prompt"]
+    assert all(c["model"] is None for c in out["calls"] if c["effort"] == "low")
+
+
+def test_model_settings_reach_their_roles(tmp_path):
+    args = run_args(executor_model="session", reviewer_model="claude-x", claude_review_effort="xhigh",
+                    review_effort="high")
+    out = simulate(tmp_path, args, responses={"Task 1 · review 1": {"codex_ok": False}})
+    by = {c["label"]: c for c in out["calls"]}
+    assert by["Task 1 · implement"]["model"] is None
+    assert (by["Task 1 · review 1 (claude)"]["model"], by["Task 1 · review 1 (claude)"]["effort"]) == ("claude-x", "xhigh")
+    assert " --effort 'high' --timeout 480" in by["Task 1 · review 1"]["prompt"]
+
+
+def test_empty_model_is_refused(tmp_path):
+    out = simulate(tmp_path, run_args(executor_model=" "))
+    assert "args.executor_model must be a model family" in out["error"]
+    assert out["calls"] == []
 
 
 def test_unknown_effort_is_refused(tmp_path):
@@ -221,7 +248,7 @@ def test_unknown_effort_is_refused(tmp_path):
 def test_claude_reviewer_skips_codex(tmp_path):
     out = simulate(tmp_path, run_args(reviewer="claude"))
     call = next(c for c in out["calls"] if c["label"] == "Task 1 · review 1")
-    assert call["effort"] is None
+    assert call["effort"] == "max" and call["model"] == "opus"
     assert call["schema"] == ["verdict", "counts", "path", "recorded", "summary"]
     p = call["prompt"]
     assert "codex_review.py" not in p
@@ -231,11 +258,11 @@ def test_claude_reviewer_skips_codex(tmp_path):
     assert "--findings-json '%s/reviews/task-1-r1.json'" % RUN in p
 
 
-def test_codex_failure_falls_back_to_a_default_effort_claude_review(tmp_path):
+def test_codex_failure_falls_back_to_a_max_effort_claude_review(tmp_path):
     out = simulate(tmp_path, responses={"Task 1 · review 1": {"codex_ok": False}})
     assert labels(out)[:3] == ["Task 1 · implement", "Task 1 · review 1", "Task 1 · review 1 (claude)"]
     claude = next(c for c in out["calls"] if c["label"] == "Task 1 · review 1 (claude)")
-    assert claude["effort"] is None
+    assert claude["effort"] == "max" and claude["model"] == "opus"
     assert "/skills/plan_execute/prompts/reviewer.md" in claude["prompt"]
     assert "`python -m pytest tests -q`" in claude["prompt"]
     assert out["result"]["tasks"][0]["state"] == "done"
